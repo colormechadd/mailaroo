@@ -834,13 +834,25 @@ templ AdminMailboxDetail(mb models.Mailbox, users []models.User, allUsers []mode
 					}
 				</div>
 			}
-			<div class="px-6 py-4 border-t border-gray-100">
+			<div class="px-6 py-4 border-t border-gray-100 space-y-3" x-data>
 				<form hx-post={ "/admin/mailboxes/" + mb.ID.String() + "/add-mapping" } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="flex gap-3 flex-wrap items-center">
 					@csrfInput(csrfToken)
-					@localDomainInput("local", "domain", "regex pattern", domains)
+					<div class="flex items-center gap-1 flex-1 min-w-48">
+						<input
+							x-ref="localInput"
+							type="text"
+							name="local"
+							placeholder="regex pattern"
+							required
+							class="w-44 shrink-0 px-3 py-2 border border-gray-200 rounded-lg text-sm font-mono focus:ring-2 focus:ring-purple-500 outline-none"
+						/>
+						<span class="text-gray-400 font-medium text-sm">{ "@" }</span>
+						@domainSelect("domain", "flex-1", domains)
+					</div>
 					<div class="flex items-center gap-1.5">
 						<label for="mapping-priority" class="text-xs text-gray-400">Priority</label>
 						<input
+							x-ref="priorityInput"
 							id="mapping-priority"
 							type="number"
 							name="priority"
@@ -853,6 +865,45 @@ templ AdminMailboxDetail(mb models.Mailbox, users []models.User, allUsers []mode
 						Add
 					</button>
 				</form>
+				<div class="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+					<span class="text-gray-400 font-medium">Examples:</span>
+					<button
+						type="button"
+						@click="$refs.localInput.value = '.*'; $refs.priorityInput.value = '0'; $refs.localInput.focus()"
+						class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-gray-50 hover:bg-purple-50 border border-gray-200 hover:border-purple-200 text-gray-600 hover:text-purple-700 transition-colors"
+						title="Matches any address on the domain (sets priority to 0)"
+					>
+						<span>Catch-all</span>
+						<code class="font-mono text-purple-700">.*</code>
+					</button>
+					<button
+						type="button"
+						@click="$refs.localInput.value = 'alice(\\+.*)?'; $refs.priorityInput.value = '10'; $refs.localInput.focus()"
+						class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-gray-50 hover:bg-purple-50 border border-gray-200 hover:border-purple-200 text-gray-600 hover:text-purple-700 transition-colors"
+						title="Matches alice or alice+anything"
+					>
+						<span>Plus-addressing</span>
+						<code class="font-mono text-purple-700">{ `alice(\+.*)?` }</code>
+					</button>
+					<button
+						type="button"
+						@click="$refs.localInput.value = 'support|billing'; $refs.priorityInput.value = '10'; $refs.localInput.focus()"
+						class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-gray-50 hover:bg-purple-50 border border-gray-200 hover:border-purple-200 text-gray-600 hover:text-purple-700 transition-colors"
+						title="Matches support or billing"
+					>
+						<span>Aliases</span>
+						<code class="font-mono text-purple-700">support|billing</code>
+					</button>
+					<button
+						type="button"
+						@click="$refs.localInput.value = 'news-.*'; $refs.priorityInput.value = '10'; $refs.localInput.focus()"
+						class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-gray-50 hover:bg-purple-50 border border-gray-200 hover:border-purple-200 text-gray-600 hover:text-purple-700 transition-colors"
+						title="Matches any address starting with news-"
+					>
+						<span>Prefix</span>
+						<code class="font-mono text-purple-700">news-.*</code>
+					</button>
+				</div>
 			</div>
 		</div>
 
