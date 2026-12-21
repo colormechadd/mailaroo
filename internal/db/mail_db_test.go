@@ -37,6 +37,30 @@ func TestLookupMailboxByAddress(t *testing.T) {
 		assert.Equal(t, mappingID, mID)
 	})
 
+	t.Run("case-insensitive match", func(t *testing.T) {
+		mb, mID, err := db.LookupMailboxByAddress(ctx, "Hello@Example.COM")
+		assert.NoError(t, err)
+		assert.NotNil(t, mb)
+		assert.Equal(t, mailboxID, mb.ID)
+		assert.Equal(t, mappingID, mID)
+	})
+
+	t.Run("higher priority overrides catch-all", func(t *testing.T) {
+		specificMailboxID := uuid.New()
+		_, err := db.ExecContext(ctx, `INSERT INTO mailbox (id, name) VALUES ($1, $2)`, specificMailboxID, "VIP")
+		assert.NoError(t, err)
+
+		specificMappingID := uuid.New()
+		_, err = db.ExecContext(ctx, `INSERT INTO address_mapping (id, address_pattern, mailbox_id, priority) VALUES ($1, $2, $3, $4)`, specificMappingID, `^vip@example\.com$`, specificMailboxID, 20)
+		assert.NoError(t, err)
+
+		mb, mID, err := db.LookupMailboxByAddress(ctx, "VIP@example.com")
+		assert.NoError(t, err)
+		assert.NotNil(t, mb)
+		assert.Equal(t, specificMailboxID, mb.ID)
+		assert.Equal(t, specificMappingID, mID)
+	})
+
 	t.Run("no match", func(t *testing.T) {
 		mb, mID, err := db.LookupMailboxByAddress(ctx, "hello@other.com")
 		assert.Error(t, err)

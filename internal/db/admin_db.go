@@ -11,6 +11,7 @@ type AdminDB interface {
 	CreateUser(ctx context.Context, user *models.User) error
 	CreateMailbox(ctx context.Context, mb *models.Mailbox, userID uuid.UUID) error
 	CreateAddressMapping(ctx context.Context, am *models.AddressMapping) error
+	DeleteAddressMapping(ctx context.Context, mailboxID, mappingID uuid.UUID) error
 	ListUsers(ctx context.Context) ([]models.User, error)
 	ListMailboxes(ctx context.Context, userID uuid.UUID) ([]models.Mailbox, error)
 	DeleteUser(ctx context.Context, userID uuid.UUID) error
@@ -90,6 +91,11 @@ func (db *DB) CreateMailbox(ctx context.Context, mb *models.Mailbox, userID uuid
 
 func (db *DB) CreateAddressMapping(ctx context.Context, am *models.AddressMapping) error {
 	_, err := db.ExecContext(ctx, "INSERT INTO address_mapping (id, address_pattern, mailbox_id, priority) VALUES ($1, $2, $3, $4)", am.ID, am.AddressPattern, am.MailboxID, am.Priority)
+	return err
+}
+
+func (db *DB) DeleteAddressMapping(ctx context.Context, mailboxID, mappingID uuid.UUID) error {
+	_, err := db.ExecContext(ctx, "DELETE FROM address_mapping WHERE id = $1 AND mailbox_id = $2", mappingID, mailboxID)
 	return err
 }
 
@@ -254,7 +260,7 @@ func (db *DB) ListAllSendingAddresses(ctx context.Context) ([]models.SendingAddr
 func (db *DB) GetAddressMappingsByMailboxID(ctx context.Context, mailboxID uuid.UUID) ([]models.AddressMapping, error) {
 	var mappings []models.AddressMapping
 	err := db.SelectContext(ctx, &mappings,
-		"SELECT id, address_pattern, mailbox_id, priority, is_active FROM address_mapping WHERE mailbox_id = $1 ORDER BY priority ASC",
+		"SELECT id, address_pattern, mailbox_id, priority, is_active FROM address_mapping WHERE mailbox_id = $1 ORDER BY priority DESC, address_pattern ASC",
 		mailboxID,
 	)
 	return mappings, err

@@ -17,7 +17,7 @@ func (db *DB) LookupMailboxByAddress(ctx context.Context, address string) (*mode
 		MappingID uuid.UUID `db:"mapping_id"`
 	}
 
-	// Use PostgreSQL's regex operator (~) to match the address
+	// Use PostgreSQL's case-insensitive regex operator (~*) to match the address
 	err := db.GetContext(ctx, &result, `
 		SELECT
 			m.id, m.name,
@@ -25,7 +25,7 @@ func (db *DB) LookupMailboxByAddress(ctx context.Context, address string) (*mode
 		FROM address_mapping am
 		JOIN mailbox m ON am.mailbox_id = m.id
 		WHERE am.is_active = TRUE
-		  AND $1 ~ am.address_pattern
+		  AND $1 ~* am.address_pattern
 		ORDER BY am.priority DESC
 		LIMIT 1
 	`, address)

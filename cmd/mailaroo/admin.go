@@ -46,6 +46,7 @@ func init() {
 	mailboxCmd.AddCommand(mailboxAddCmd)
 	mailboxCmd.AddCommand(mailboxListCmd)
 	mailboxCmd.AddCommand(mappingAddCmd)
+	mailboxCmd.AddCommand(mappingRemoveCmd)
 	mailboxCmd.AddCommand(mailboxAddUserCmd)
 
 	sendingAddressCmd.AddCommand(saAddCmd)
@@ -218,7 +219,7 @@ var mappingAddCmd = &cobra.Command{
 		}
 
 		var valid bool
-		if err := database.QueryRowContext(context.Background(), `SELECT '' ~ $1`, args[1]).Scan(&valid); err != nil {
+		if err := database.QueryRowContext(context.Background(), `SELECT '' ~* $1`, args[1]).Scan(&valid); err != nil {
 			log.Fatalf("invalid address pattern (not a valid PostgreSQL regex): %v", err)
 		}
 
@@ -237,6 +238,35 @@ var mappingAddCmd = &cobra.Command{
 		}
 
 		cmd.Printf("Mapping %s created with ID %s\n", am.AddressPattern, am.ID)
+	},
+}
+
+var mappingRemoveCmd = &cobra.Command{
+	Use:   "remove-mapping [mailbox_id] [mapping_id]",
+	Short: "Remove an address mapping from a mailbox",
+	Args:  cobra.ExactArgs(2),
+	Run: func(cmd *cobra.Command, args []string) {
+		database, err := db.Connect(cfg.DatabaseURL)
+		if err != nil {
+			log.Fatalf("failed to connect to database: %v", err)
+		}
+		defer database.Close()
+
+		mbID, err := uuid.Parse(args[0])
+		if err != nil {
+			log.Fatalf("invalid mailbox ID: %v", err)
+		}
+
+		mappingID, err := uuid.Parse(args[1])
+		if err != nil {
+			log.Fatalf("invalid mapping ID: %v", err)
+		}
+
+		if err := database.DeleteAddressMapping(context.Background(), mbID, mappingID); err != nil {
+			log.Fatalf("failed to remove mapping: %v", err)
+		}
+
+		cmd.Printf("Mapping %s removed from mailbox %s\n", mappingID, mbID)
 	},
 }
 

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/mail"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -136,8 +137,8 @@ func (s *Server) handleAdminUserCreate(w http.ResponseWriter, r *http.Request) {
 			recvLocal = username
 		}
 		if recvDomain != "" {
-			pattern := "^" + recvLocal + "@" + regexp.QuoteMeta(recvDomain) + "$"
-			if _, err := regexp.Compile(pattern); err != nil {
+			pattern, err := buildAddressMappingPattern(recvLocal, recvDomain)
+			if err != nil {
 				http.Error(w, "Invalid receive pattern: "+err.Error(), http.StatusBadRequest)
 				return
 			}
@@ -473,6 +474,70 @@ func (s *Server) handleAdminMailboxAddUser(w http.ResponseWriter, r *http.Reques
 	http.Redirect(w, r, redirect, http.StatusSeeOther)
 }
 
+// buildAddressMappingPattern anchors a regex local part to an exact domain.
+// Only the domain is escaped with QuoteMeta; the local part is kept as a regex
+// and wrapped in a non-capturing group when it contains a top-level alternation
+// so "|" cannot break out of the "^...@domain$" anchors.
+func buildAddressMappingPattern(local, domain string) (string, error) {
+	if _, err := regexp.Compile(local); err != nil {
+		return "", err
+	}
+	localPart := local
+	if hasTopLevelAlternation(local) {
+		localPart = "(?:" + local + ")"
+	}
+	pattern := "^" + localPart + "@" + regexp.QuoteMeta(domain) + "$"
+	if _, err := regexp.Compile(pattern); err != nil {
+		return "", err
+	}
+	return pattern, nil
+}
+
+func hasTopLevelAlternation(s string) bool {
+	escaped := false
+	inClass := false
+	classStart := false
+	parenDepth := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if c == '\\' {
+			escaped = true
+			continue
+		}
+		if inClass {
+			if c == ']' && !classStart {
+				inClass = false
+				continue
+			}
+			if classStart && c == '^' && i > 0 && s[i-1] == '[' {
+				continue
+			}
+			classStart = false
+			continue
+		}
+		switch c {
+		case '[':
+			inClass = true
+			classStart = true
+		case '(':
+			parenDepth++
+		case ')':
+			if parenDepth > 0 {
+				parenDepth--
+			}
+		case '|':
+			if parenDepth == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *Server) handleAdminMailboxAddMapping(w http.ResponseWriter, r *http.Request) {
 	mailboxID, err := uuid.Parse(chi.URLParam(r, "mailboxID"))
 	if err != nil {
@@ -485,17 +550,54 @@ func (s *Server) handleAdminMailboxAddMapping(w http.ResponseWriter, r *http.Req
 		http.Error(w, "Local part and domain required", http.StatusBadRequest)
 		return
 	}
-	pattern := "^" + regexp.QuoteMeta(local) + "@" + regexp.QuoteMeta(domain) + "$"
+	priority := 10
+	if pStr := strings.TrimSpace(r.FormValue("priority")); pStr != "" {
+		p, err := strconv.Atoi(pStr)
+		if err != nil {
+			http.Error(w, "Invalid priority", http.StatusBadRequest)
+			return
+		}
+		priority = p
+	}
+	pattern, err := buildAddressMappingPattern(local, domain)
+	if err != nil {
+		http.Error(w, "Invalid address pattern: "+err.Error(), http.StatusBadRequest)
+		return
+	}
 	am := &models.AddressMapping{
 		ID:             uuid.Must(uuid.NewV7()),
 		AddressPattern: pattern,
 		MailboxID:      mailboxID,
-		Priority:       10,
+		Priority:       priority,
 		IsActive:       true,
 	}
 	if err := s.AdminDB.CreateAddressMapping(r.Context(), am); err != nil {
 		s.logger.Error("admin: failed to create address mapping", "pattern", pattern, "error", err)
 		http.Error(w, "Failed to create mapping", http.StatusInternalServerError)
+		return
+	}
+	redirect := fmt.Sprintf("/admin/mailboxes/%s", mailboxID)
+	if r.Header.Get("HX-Request") == "true" {
+		w.Header().Set("HX-Redirect", redirect)
+		return
+	}
+	http.Redirect(w, r, redirect, http.StatusSeeOther)
+}
+
+func (s *Server) handleAdminMailboxRemoveMapping(w http.ResponseWriter, r *http.Request) {
+	mailboxID, err := uuid.Parse(chi.URLParam(r, "mailboxID"))
+	if err != nil {
+		http.Error(w, "Invalid ID", http.StatusBadRequest)
+		return
+	}
+	mappingID, err := uuid.Parse(chi.URLParam(r, "mappingID"))
+	if err != nil {
+		http.Error(w, "Invalid mapping ID", http.StatusBadRequest)
+		return
+	}
+	if err := s.AdminDB.DeleteAddressMapping(r.Context(), mailboxID, mappingID); err != nil {
+		s.logger.Error("admin: failed to delete address mapping", "mailbox_id", mailboxID, "mapping_id", mappingID, "error", err)
+		http.Error(w, "Internal error", http.StatusInternalServerError)
 		return
 	}
 	redirect := fmt.Sprintf("/admin/mailboxes/%s", mailboxID)

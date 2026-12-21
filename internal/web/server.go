@@ -355,6 +355,7 @@ func (s *Server) Routes() http.Handler {
 			r.Post("/admin/mailboxes/{mailboxID}/add-user", s.handleAdminMailboxAddUser)
 			r.Delete("/admin/mailboxes/{mailboxID}/users/{userID}", s.handleAdminMailboxRemoveUser)
 			r.Post("/admin/mailboxes/{mailboxID}/add-mapping", s.handleAdminMailboxAddMapping)
+			r.Delete("/admin/mailboxes/{mailboxID}/mappings/{mappingID}", s.handleAdminMailboxRemoveMapping)
 			r.Get("/admin/sending-addresses", s.handleAdminSendingAddressList)
 			r.Post("/admin/sending-addresses", s.handleAdminSendingAddressCreate)
 			r.Post("/admin/sending-addresses/{saID}/deactivate", s.handleAdminSendingAddressDeactivate)
