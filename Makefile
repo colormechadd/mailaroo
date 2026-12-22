@@ -6,7 +6,7 @@ build: generate
 run: build
 	./mailaroo serve
 
-test:
+test: generate
 	go test ./...
 
 clean:

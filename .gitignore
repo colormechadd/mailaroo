@@ -27,3 +27,7 @@ tmp/
 build/
 certs/
 plans/
+
+# Generated files
+*_templ.go
+static/css/output.css

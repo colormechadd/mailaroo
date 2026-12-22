@@ -7,3 +7,6 @@ mailaroo
 node_modules
 .env
 .envrc
+**/*_templ.go
+static/css/output.css
+
