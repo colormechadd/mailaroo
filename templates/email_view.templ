@@ -270,7 +270,7 @@ templ EmailDetail(email *models.Email, attachments []models.EmailAttachment, htm
 				<div x-show="contentType === 'html'" class="w-full">
 					<iframe
 						data-email-frame
-						srcdoc={ buildEmailIframeDoc(htmlBody, userCustomCSS, contactCustomCSS) }
+						srcdoc={ templ.Raw(buildEmailIframeDoc(htmlBody, userCustomCSS, contactCustomCSS)) }
 						sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
 						referrerpolicy="no-referrer"
 						class="w-full border-0 block"

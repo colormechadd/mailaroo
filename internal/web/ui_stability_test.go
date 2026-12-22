@@ -174,6 +174,11 @@ func TestEmailDetailUsesSandboxedIframe(t *testing.T) {
 	assert.NotContains(t, out, "<script>")
 	assert.NotContains(t, out, "alpine:init")
 
+	// Ensure srcdoc is rendered as HTML (single-escaped for the attribute),
+	// not double-escaped as plain text (&amp;lt;!DOCTYPE html&amp;gt;).
+	assert.NotContains(t, out, "&amp;lt;!DOCTYPE html")
+	assert.Contains(t, out, `srcdoc="&lt;!DOCTYPE html&gt;`)
+
 	// Ensure parent JS never attaches event listeners onto nodes inside the
 	// script-sandboxed about:srcdoc iframe (which triggers Chromium/WebKit
 	// "Blocked script execution in 'about:srcdoc'" errors).
