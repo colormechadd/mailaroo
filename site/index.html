@@ -6,7 +6,7 @@
   <title>MAILAROO — The All-in-One Self-Hosted Mail System</title>
   <meta
     name="description"
-    content="One Go binary + PostgreSQL. SMTP server, 13-step audited ingestion pipeline, tracking pixel stripping, HMAC-signed SSRF-safe image proxy, decoupled mailboxes, regex routing, and webmail UI."
+    content="One self-contained Go binary with embedded SQLite or PostgreSQL 18. SMTP server, 13-step audited ingestion pipeline, tracking pixel stripping, HMAC-signed SSRF-safe image proxy, decoupled mailboxes, regex routing, and webmail UI."
   />
   <meta property="og:title" content="MAILAROO — One Binary. Zero Duct Tape. Total Mail X-Ray." />
   <meta
@@ -85,7 +85,8 @@
           <p class="hero-lead">
             <strong>MAILAROO</strong> packs an inbound &amp; submission SMTP server, a 13-step
             validation pipeline, a DKIM-signing outbound queue, object storage (S3, MinIO, GCS,
-            or local disk), and a fast webmail UI into <strong>a single Go binary + PostgreSQL</strong>.
+            or local disk), and a fast webmail UI into <strong>one self-contained Go binary</strong>—running
+            on embedded pure-Go SQLite out of the box or PostgreSQL 18 when you scale.
             No Postfix archaeology. No mystery spam folders. No spy pixels phoning home.
           </p>
 
@@ -141,7 +142,7 @@
                 <div class="stamp-top-bar">
                   <div>
                     <div>POSTAGE PAID</div>
-                    <div>GO 1.27 // PG 18</div>
+                    <div>GO 1.27 // SQLITE OR PG</div>
                   </div>
                   <div class="stamp-price">100%</div>
                 </div>
@@ -258,9 +259,9 @@
           </div>
 
           <div class="card">
-            <span class="card-stamp-corner card-stamp-corner--good">1 BINARY + POSTGRES 18</span>
+            <span class="card-stamp-corner card-stamp-corner--good">1 BINARY • SQLITE OR PG 18</span>
             <h3>The MAILAROO Crate</h3>
-            <p>All five subsystems wired together in Go, backed by PostgreSQL and auto-run migrations.</p>
+            <p>All five subsystems wired together in Go, backed by embedded pure-Go SQLite (zero dependencies) or PostgreSQL 18 with in-process migrations.</p>
 
             <div class="crate-grid">
               <div class="crate-item">
@@ -292,7 +293,7 @@
                   <span class="crate-title">Object &amp; Local Storage</span>
                   <span class="crate-port">S3 / MINIO / GCS</span>
                 </div>
-                <p>Store ZSTD/GZIP-compressed emails and attachments in object storage (Amazon S3, MinIO / S3-compatible, or GCS) or local disk—keeping PostgreSQL lean.</p>
+                <p>Store ZSTD/GZIP-compressed emails and attachments in object storage (Amazon S3, MinIO / S3-compatible, or GCS) or local disk—keeping your database lean.</p>
               </div>
 
               <div class="crate-item crate-item--wide">
@@ -441,7 +442,7 @@
             <span class="stamp-card-kicker">AES-256-GCM</span>
             <h3>Encrypted DKIM Keys</h3>
             <p>
-              RSA DKIM private keys are encrypted at rest in PostgreSQL using AES-256-GCM, with
+              RSA DKIM private keys are encrypted at rest in the database using AES-256-GCM, with
               1-click key generation and rotation right from the Admin UI or CLI.
             </p>
           </article>
@@ -587,7 +588,7 @@
             <h3>Custom Pattern Routing</h3>
             <p>
               Map incoming <code>RCPT TO</code> addresses directly to mailboxes with case-insensitive
-              PostgreSQL regexes (<code>news-.*</code>, <code>support|billing</code>,
+              regexes (<code>news-.*</code>, <code>support|billing</code>,
               <code>alice\+github</code>, or <code>.*</code> catch-alls). Highest priority wins;
               unmatched recipients reject cleanly with SMTP <code>550</code>.
             </p>
@@ -637,9 +638,10 @@
           <div class="eyebrow-stamp">05 // ZERO-CEREMONY SETUP</div>
           <h2 class="section-title">Up and routing mail before your coffee cools.</h2>
           <p class="section-sub">
-            Drop in two 32-byte keys, start the container (migrations run automatically on boot),
-            and bootstrap your entire domain, DKIM keys, users, mailboxes, and regex routes from
-            one idempotent YAML file.
+            Run the single binary with zero required config—embedded SQLite, in-process migrations,
+            and a 32-byte CSRF key initialize automatically on first boot. Or launch Docker Compose
+            with PostgreSQL 18 and bootstrap your domains, DKIM keys, users, and routes from one
+            idempotent YAML file.
           </p>
         </div>
 
@@ -648,14 +650,17 @@
           <div class="terminal-card">
             <div class="terminal-tabs">
               <div class="terminal-tab-group" role="tablist" aria-label="Setup method">
-                <button type="button" class="term-tab" role="tab" aria-selected="true" data-setup="docker">
-                  1. Docker Compose
+                <button type="button" class="term-tab" role="tab" aria-selected="true" data-setup="binary">
+                  1. Single Binary
+                </button>
+                <button type="button" class="term-tab" role="tab" aria-selected="false" data-setup="docker">
+                  2. Docker + PG
                 </button>
                 <button type="button" class="term-tab" role="tab" aria-selected="false" data-setup="yaml">
-                  2. mailaroo.yaml Bootstrap
+                  3. mailaroo.yaml
                 </button>
                 <button type="button" class="term-tab" role="tab" aria-selected="false" data-setup="cli">
-                  3. Built-In Admin CLI
+                  4. Admin CLI
                 </button>
               </div>
               <button type="button" class="copy-btn" id="copy-setup-btn">COPY</button>
@@ -734,8 +739,8 @@
           <div>
             <h2>Take back your inbox—and see every byte of it.</h2>
             <p>
-              Open source under AGPLv3. Built in Go with PostgreSQL 18, zero Node build steps,
-              and zero black boxes.
+              Open source under AGPLv3. Built in Go with embedded SQLite or PostgreSQL 18, zero Node
+              build steps, and zero black boxes.
             </p>
           </div>
           <div style="display: flex; flex-wrap: wrap; gap: 12px;">

@@ -643,15 +643,22 @@
      5. Easy Setup Tabs, Copy Button & Live DNS Recheck Preview
      ======================================================================== */
   const SETUP_SNIPPETS = {
-    docker: `# 1. Generate required 32-byte keys (CSRF + image proxy HKDF, DKIM AES-GCM)
-export MAILAROO_WEB_CSRF_AUTH_KEY="$(openssl rand -base64 32)"
+    binary: `# 1. Launch MAILAROO — single binary, zero external dependencies
+#    Auto-creates ./data/mailaroo.db (pure-Go SQLite), runs embedded migrations,
+#    and generates + persists a 32-byte CSRF key at ./data/csrf.key (mode 0600)
+./mailaroo
+
+# 2. Bootstrap domains, users, mailboxes & regex routes in one shot
+./mailaroo admin initial-config mailaroo.example.yaml`,
+
+    docker: `# 1. Optional: set a 32-byte DKIM key (CSRF key auto-generates if omitted)
 export MAILAROO_DKIM_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 
-# 2. Boot PostgreSQL 18, auto-run dbmate migrations, and launch MAILAROO
+# 2. Boot PostgreSQL 18, auto-run embedded migrations, and launch MAILAROO
 docker compose up -d
 
 # 3. Bootstrap domains, users, mailboxes & regex routes in one shot
-docker compose exec app ./mailaroo admin initial-config mailaroo.example.yaml`,
+docker compose exec app ./mailaroo admin initial-config /app/data/mailaroo.yaml`,
 
     yaml: `# mailaroo.example.yaml — declarative, idempotent bootstrap
 domains:
@@ -701,7 +708,7 @@ mailboxes:
 
   const setupCode = document.getElementById("setup-code");
   const copyBtn = document.getElementById("copy-setup-btn");
-  let activeSetup = "docker";
+  let activeSetup = "binary";
 
   function renderSetup(key) {
     if (!setupCode || !SETUP_SNIPPETS[key]) return;
