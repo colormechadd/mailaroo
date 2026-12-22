@@ -124,6 +124,8 @@ func filterTitle(filter string) string {
 		return "Quarantined"
 	case "deleted":
 		return "Deleted"
+	case "archived":
+		return "Archived"
 	default:
 		return "Mail"
 	}

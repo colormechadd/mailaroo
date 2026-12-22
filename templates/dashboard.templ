@@ -221,6 +221,8 @@ func mailboxFilterTitle(filter string) string {
 	switch filter {
 	case "starred":
 		return "Starred"
+	case "archived":
+		return "Archived"
 	case "sent":
 		return "Sent"
 	case "drafts":
@@ -326,6 +328,7 @@ templ DashboardSidebarNav(mailboxes []models.Mailbox, currentMailboxID uuid.UUID
 					<div class="pl-4 space-y-1">
 						@SidebarFilterLink(mb.ID, "mail", "Mail", IconUnread(), mbCounts.Unread, filter == "mail", true)
 						@SidebarFilterLink(mb.ID, "starred", "Starred", IconStarred(), 0, filter == "starred", true)
+						@SidebarFilterLink(mb.ID, "archived", "Archive", IconArchive(), 0, filter == "archived", true)
 						<div class="my-1 mx-2 border-t border-gray-100"></div>
 						@SidebarFilterLink(mb.ID, "sent", "Sent", IconSent(), 0, filter == "sent", true)
 						@SidebarFilterLink(mb.ID, "drafts", "Drafts", IconDrafts(), mbCounts.Drafts, filter == "drafts", true)
@@ -375,9 +378,22 @@ templ Dashboard(user *models.User, mailboxes []models.Mailbox, currentMailboxID 
 			 id="dashboard-root"
 			 hx-ext="sse"
 			 sse-connect="/events"
+			 x-data="{ sidebarOpen: false }"
 		>
+			<!-- Mobile overlay backdrop -->
+			<div
+				x-show="sidebarOpen"
+				x-cloak
+				@click="sidebarOpen = false"
+				class="fixed inset-0 bg-black/30 z-30 md:hidden"
+			></div>
+
 			<!-- Sidebar -->
-			<aside class="w-64 flex-shrink-0 bg-white border-r border-purple-100 flex flex-col">
+			<aside
+				class="fixed inset-y-0 left-0 z-40 w-64 flex-shrink-0 bg-white border-r border-purple-100 flex flex-col transform transition-transform duration-200 md:relative md:translate-x-0"
+				:class="sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'"
+				@click="if ($event.target.closest('a')) sidebarOpen = false"
+			>
 				<div class="p-6">
 					<div class="flex items-center gap-3 mb-8">
 						<img class="h-10 w-auto" src={ static.AssetURL("/static/img/mailaroo.png") } alt="MAILAROO Logo"/>
@@ -447,9 +463,22 @@ templ Dashboard(user *models.User, mailboxes []models.Mailbox, currentMailboxID 
 			</aside>
 
 			<!-- Main Content Area -->
-			<main class="flex-1 flex flex-col bg-white overflow-hidden" id="main-content">
-				@content
-			</main>
+			<div class="flex-1 flex flex-col min-w-0 overflow-hidden">
+				<div class="md:hidden h-12 border-b border-purple-100 bg-white flex items-center px-4 gap-3 flex-shrink-0">
+					<button
+						type="button"
+						@click="sidebarOpen = true"
+						class="p-1.5 rounded-lg text-gray-500 hover:text-purple-600 hover:bg-purple-50 transition-colors cursor-pointer"
+						aria-label="Open menu"
+					>
+						@IconMenu()
+					</button>
+					<span class="text-base font-extrabold text-gray-900 tracking-tight">MAILAROO</span>
+				</div>
+				<main class="flex-1 flex flex-col bg-white overflow-hidden" id="main-content">
+					@content
+				</main>
+			</div>
 		</div>
 	}
 }
@@ -768,6 +797,15 @@ templ MailboxContent(mailboxID uuid.UUID, filter string, emails []models.Email, 
 				</button>
 				<button
 					type="button"
+					@click="htmx.ajax('POST', bulkURL, {target: '#main-content', swap: 'innerHTML', values: {ids: Array.from(selected).join(','), action: 'archive'}})"
+					class="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg hover:bg-gray-700 transition-colors cursor-pointer">
+					<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4" />
+					</svg>
+					Archive
+				</button>
+				<button
+					type="button"
 					@click="window._savedSelection = new Set(selected); htmx.ajax('POST', bulkURL, {target: '#main-content', swap: 'innerHTML', values: {ids: Array.from(selected).join(','), action: 'delete'}})"
 					class="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg hover:bg-red-600 transition-colors cursor-pointer text-red-400 hover:text-white">
 					<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -819,7 +857,7 @@ templ DraftsContent(mailboxID uuid.UUID, drafts []models.Draft) {
 										No recipient
 									}
 								</p>
-								<p class="text-xs text-gray-400 group-hover:text-gray-500">
+								<p class="text-xs text-gray-400 group-hover:text-gray-500" data-local-time={ draft.UpdateDatetime.Format(time.RFC3339) } data-format="list">
 									{ draft.UpdateDatetime.Format("Jan 02, 15:04") }
 								</p>
 							</div>
@@ -833,6 +871,16 @@ templ DraftsContent(mailboxID uuid.UUID, drafts []models.Draft) {
 								</p>
 							</div>
 						</div>
+						<button
+							type="button"
+							hx-delete={ "/draft/" + draft.ID.String() }
+							hx-target="#main-content"
+							hx-swap="innerHTML"
+							hx-confirm="Discard this draft?"
+							onclick="event.stopPropagation()"
+							class="text-xs font-medium text-red-400 hover:text-red-600 px-2 py-1 rounded hover:bg-red-50 transition-colors cursor-pointer flex-shrink-0"
+							title="Discard draft"
+						>Discard</button>
 					</li>
 				}
 			</ul>

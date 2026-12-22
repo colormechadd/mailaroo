@@ -31,7 +31,7 @@ func (db *DB) Close() error {
 }
 
 // Transaction helper
-func (db *DB) WithTx(ctx context.Context, fn func(tx *sqlx.Tx) error) error {
+func (db *DB) WithTx(ctx context.Context, fn func(tx *sqlx.Tx) error) (err error) {
 	tx, err := db.BeginTxx(ctx, nil)
 	if err != nil {
 		return err

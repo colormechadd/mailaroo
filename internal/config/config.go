@@ -86,6 +86,7 @@ type Config struct {
 		CertFile                 string `mapstructure:"CERT_FILE"`
 		CertKeyFile              string `mapstructure:"CERT_KEY_FILE"`
 		SessionExpirationSeconds int    `mapstructure:"SESSION_EXPIRATION_SECONDS"`
+		BaseURL                  string `mapstructure:"BASE_URL"`
 	} `mapstructure:"WEB"`
 
 	Classifier ClassifierConfig `mapstructure:"CLASSIFIER"`
@@ -123,7 +124,8 @@ func LoadConfig() (*Config, error) {
 	viper.SetDefault("WEB.TRUST_PROXY", false)
 	viper.SetDefault("WEB.CERT_FILE", "")
 	viper.SetDefault("WEB.CERT_KEY_FILE", "")
-	viper.SetDefault("WEB.SESSION_EXPIRATION_SECONDS", 86400*24*30)
+	viper.SetDefault("WEB.SESSION_EXPIRATION_SECONDS", 86400*30)
+	viper.SetDefault("WEB.BASE_URL", "")
 	viper.SetDefault("SMTP.PORTS", []int{25})
 	viper.SetDefault("SMTP.DOMAIN", "localhost")
 	viper.SetDefault("SMTP.READ_TIMEOUT", 10*time.Second)
@@ -166,6 +168,7 @@ func LoadConfig() (*Config, error) {
 	viper.BindEnv("WEB.CERT_FILE")
 	viper.BindEnv("WEB.CERT_KEY_FILE")
 	viper.BindEnv("WEB.SESSION_EXPIRATION_SECONDS")
+	viper.BindEnv("WEB.BASE_URL")
 	viper.BindEnv("LOG.LEVEL")
 	viper.BindEnv("LOG.FORMAT")
 	viper.BindEnv("SPAM.RBL_SERVERS")
@@ -272,8 +275,11 @@ func BindFlags(fs *pflag.FlagSet) {
 	fs.Bool("web-trust-proxy", false, "Trust X-Forwarded-For / X-Real-IP headers from a reverse proxy")
 	viper.BindPFlag("WEB.TRUST_PROXY", fs.Lookup("web-trust-proxy"))
 
-	fs.String("web-session-expiration-seconds", "", "Duration of session cookie in seconds")
+	fs.Int("web-session-expiration-seconds", 86400*30, "Duration of session cookie in seconds")
 	viper.BindPFlag("WEB.SESSION_EXPIRATION_SECONDS", fs.Lookup("web-session-expiration-seconds"))
+
+	fs.String("web-base-url", "", "Canonical public base URL for links in emails (e.g. https://mail.example.com)")
+	viper.BindPFlag("WEB.BASE_URL", fs.Lookup("web-base-url"))
 
 	fs.String("log-level", "info", "Log level (debug, info, warn, error)")
 	viper.BindPFlag("LOG.LEVEL", fs.Lookup("log-level"))

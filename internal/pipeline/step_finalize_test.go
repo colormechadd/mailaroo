@@ -43,4 +43,67 @@ func TestFinalize(t *testing.T) {
 		assert.Equal(t, StatusPass, status)
 		mockDB.AssertExpectations(t)
 	})
+
+	t.Run("multiple actions combine flags and status", func(t *testing.T) {
+		ictx := &IngestionContext{
+			EmailID: emailID,
+			FilterActions: []string{
+				models.FilterActionMarkRead,
+				models.FilterActionStar,
+				models.FilterActionArchive,
+			},
+		}
+		mockDB.On("SetEmailFields", mock.Anything, emailID, true, true, models.StatusArchived).Return(nil).Once()
+		status, _, err := Finalize(ctx, p, ictx)
+		assert.NoError(t, err)
+		assert.Equal(t, StatusPass, status)
+		assert.True(t, ictx.IsRead)
+		mockDB.AssertExpectations(t)
+	})
+
+	t.Run("quarantined cannot be downgraded by mark_read, star, or archive", func(t *testing.T) {
+		ictx := &IngestionContext{
+			EmailID:     emailID,
+			Quarantined: true,
+			FilterActions: []string{
+				models.FilterActionMarkRead,
+				models.FilterActionStar,
+				models.FilterActionArchive,
+			},
+		}
+		mockDB.On("SetEmailFields", mock.Anything, emailID, true, true, models.StatusQuarantined).Return(nil).Once()
+		status, _, err := Finalize(ctx, p, ictx)
+		assert.NoError(t, err)
+		assert.Equal(t, StatusPass, status)
+		assert.True(t, ictx.IsRead)
+		mockDB.AssertExpectations(t)
+	})
+
+	t.Run("quarantined without filter actions stays quarantined", func(t *testing.T) {
+		ictx := &IngestionContext{
+			EmailID:     emailID,
+			Quarantined: true,
+		}
+		mockDB.On("SetEmailFields", mock.Anything, emailID, false, false, models.StatusQuarantined).Return(nil).Once()
+		status, _, err := Finalize(ctx, p, ictx)
+		assert.NoError(t, err)
+		assert.Equal(t, StatusPass, status)
+		mockDB.AssertExpectations(t)
+	})
+
+	t.Run("quarantined can be overridden by delete", func(t *testing.T) {
+		ictx := &IngestionContext{
+			EmailID:     emailID,
+			Quarantined: true,
+			FilterActions: []string{
+				models.FilterActionArchive,
+				models.FilterActionDelete,
+			},
+		}
+		mockDB.On("SetEmailFields", mock.Anything, emailID, false, false, models.StatusDeleted).Return(nil).Once()
+		status, _, err := Finalize(ctx, p, ictx)
+		assert.NoError(t, err)
+		assert.Equal(t, StatusPass, status)
+		mockDB.AssertExpectations(t)
+	})
 }

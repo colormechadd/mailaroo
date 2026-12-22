@@ -154,3 +154,70 @@ func TestApplyFilterRules_MatchFromAddress(t *testing.T) {
 	assert.Equal(t, models.FilterActionDelete, ictx.FilterAction)
 	mockDB.AssertExpectations(t)
 }
+
+func TestApplyFilterRules_MultipleRulesStopProcessingFalse(t *testing.T) {
+	ctx := context.Background()
+	mockDB := new(MockDB)
+	p := &Pipeline{db: mockDB}
+	mailboxID := uuid.New()
+
+	r1 := activeRule(models.FilterActionMarkRead,
+		filterCond("subject", "contains", new("Hello")),
+	)
+	r1.Name = "mark read rule"
+	r1.StopProcessing = false
+
+	r2 := activeRule(models.FilterActionStar,
+		filterCond("from", "contains", new("sender@")),
+	)
+	r2.Name = "star rule"
+	r2.StopProcessing = false
+
+	r3 := activeRule(models.FilterActionArchive,
+		filterCond("subject", "contains", new("world")),
+	)
+	r3.Name = "archive rule"
+	r3.StopProcessing = true
+
+	r4 := activeRule(models.FilterActionDelete,
+		filterCond("subject", "contains", new("Hello")),
+	)
+	r4.Name = "delete rule after stop"
+	r4.StopProcessing = false
+
+	mockDB.On("GetActiveFilterRulesForMailbox", mock.Anything, mailboxID).
+		Return([]*models.FilterRule{r1, r2, r3, r4}, nil).Once()
+
+	ictx := &IngestionContext{
+		TargetMailboxID: mailboxID,
+		FromAddress:     "sender@example.com",
+		RawMessage:      simpleRawMessage,
+	}
+	status, result, err := ApplyFilterRules(ctx, p, ictx)
+
+	assert.NoError(t, err)
+	assert.Equal(t, StatusPass, status)
+	assert.Equal(t, r1.ID, *ictx.MatchedFilterRuleID)
+	assert.Equal(t, models.FilterActionMarkRead, ictx.FilterAction)
+	assert.Equal(t, []string{
+		models.FilterActionMarkRead,
+		models.FilterActionStar,
+		models.FilterActionArchive,
+	}, ictx.FilterActions)
+
+	m := result.(map[string]any)
+	assert.Equal(t, true, m["matched"])
+	assert.Equal(t, r1.ID, m["rule_id"])
+	assert.Equal(t, r1.Name, m["rule"])
+	assert.Equal(t, models.FilterActionMarkRead, m["action"])
+
+	rulesDetails := m["rules"].([]map[string]any)
+	assert.Len(t, rulesDetails, 3)
+	assert.Equal(t, "mark read rule", rulesDetails[0]["rule"])
+	assert.Equal(t, models.FilterActionMarkRead, rulesDetails[0]["action"])
+	assert.Equal(t, "star rule", rulesDetails[1]["rule"])
+	assert.Equal(t, models.FilterActionStar, rulesDetails[1]["action"])
+	assert.Equal(t, "archive rule", rulesDetails[2]["rule"])
+	assert.Equal(t, models.FilterActionArchive, rulesDetails[2]["action"])
+	mockDB.AssertExpectations(t)
+}

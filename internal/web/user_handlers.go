@@ -14,6 +14,36 @@ import (
 	"github.com/google/uuid"
 )
 
+var inlineSafeMediaTypes = map[string]bool{
+	"image/png":       true,
+	"image/jpeg":      true,
+	"image/gif":       true,
+	"image/webp":      true,
+	"application/pdf": true,
+}
+
+func safeAttachmentDisposition(contentType, filename string) (mediaType, disposition string) {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil || mediaType == "" {
+		mediaType = "application/octet-stream"
+	}
+	mediaType = strings.ToLower(mediaType)
+
+	dispType := "attachment"
+	if inlineSafeMediaTypes[mediaType] {
+		dispType = "inline"
+	}
+	params := map[string]string{}
+	if filename != "" {
+		params["filename"] = filename
+	}
+	disposition = mime.FormatMediaType(dispType, params)
+	if disposition == "" {
+		disposition = dispType
+	}
+	return mediaType, disposition
+}
+
 func (s *Server) handleAttachmentDownload(w http.ResponseWriter, r *http.Request) {
 	user := r.Context().Value("user").(*models.User)
 	attID, err := uuid.Parse(chi.URLParam(r, "attachmentID"))
@@ -47,9 +77,12 @@ func (s *Server) handleAttachmentDownload(w http.ResponseWriter, r *http.Request
 		defer closer.Close()
 	}
 
-	s.logger.Info("content type", "type", att.ContentType)
-	w.Header().Set("Content-Type", att.ContentType)
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": att.Filename}))
+	mediaType, disposition := safeAttachmentDisposition(att.ContentType, att.Filename)
+	s.logger.Debug("serving attachment", "media_type", mediaType, "disposition", disposition)
+	w.Header().Set("Content-Type", mediaType)
+	w.Header().Set("Content-Disposition", disposition)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	io.Copy(w, bodyReader)
 }
 
@@ -77,8 +110,13 @@ func (s *Server) handleUserInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	currentToken := ""
+	if c, err := r.Cookie("mailaroo_session"); err == nil {
+		currentToken = c.Value
+	}
+
 	currentMailboxID := defaultMailboxID(mailboxes)
-	s.render(w, r, user, mailboxes, currentMailboxID, "account", templates.UserInfo(user, mailboxes, sendingAddresses, sessions), "Account")
+	s.render(w, r, user, mailboxes, currentMailboxID, "account", templates.UserInfo(user, mailboxes, sendingAddresses, sessions, currentToken), "Account")
 }
 
 func (s *Server) handleCancelSession(w http.ResponseWriter, r *http.Request) {
@@ -89,7 +127,7 @@ func (s *Server) handleCancelSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.DB.ExpireWebmailSessionByID(r.Context(), sessionID); err != nil {
+	if err := s.DB.ExpireWebmailSessionByID(r.Context(), sessionID, user.ID); err != nil {
 		s.logger.Error("failed to cancel session", "session_id", sessionID, "error", err)
 		http.Error(w, "Internal error", http.StatusInternalServerError)
 		return
@@ -102,7 +140,12 @@ func (s *Server) handleCancelSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	templates.SessionsList(sessions).Render(r.Context(), w)
+	currentToken := ""
+	if c, err := r.Cookie("mailaroo_session"); err == nil {
+		currentToken = c.Value
+	}
+
+	templates.SessionsList(sessions, currentToken).Render(r.Context(), w)
 }
 
 func (s *Server) handleUpdateDisplayName(w http.ResponseWriter, r *http.Request) {

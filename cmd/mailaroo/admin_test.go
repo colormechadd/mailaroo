@@ -32,9 +32,13 @@ func executeCommand(args ...string) (string, error) {
 func setupCLITestDB(t *testing.T) (*db.DB, func()) {
 	t.Helper()
 
+	if testing.Short() {
+		t.Skip("skipping DB integration test in short mode")
+	}
+
 	devURL := os.Getenv("DATABASE_URL")
 	if devURL == "" {
-		t.Fatal("DATABASE_URL must be set for CLI tests")
+		t.Skipf("DATABASE_URL must be set for CLI tests")
 	}
 	devURL = os.ExpandEnv(devURL)
 	testURL := strings.Replace(devURL, "/mailaroo?", "/mailaroo_test_cli?", 1)
@@ -50,7 +54,7 @@ func setupCLITestDB(t *testing.T) (*db.DB, func()) {
 	adminURL := strings.Replace(testURL, "/mailaroo_test_cli?", "/postgres?", 1)
 	adminDB, err := sqlx.Connect("postgres", adminURL)
 	if err != nil {
-		t.Fatalf("failed to connect to postgres for test db creation: %v", err)
+		t.Skipf("skipping DB integration test: failed to connect to postgres: %v", err)
 	}
 	_, _ = adminDB.Exec("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'mailaroo_test_cli' AND pid <> pg_backend_pid()")
 	_, _ = adminDB.Exec("DROP DATABASE IF EXISTS mailaroo_test_cli")

@@ -2,11 +2,14 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	netmail "net/mail"
+	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/colormechadd/mailaroo/internal/db"
 	"github.com/colormechadd/mailaroo/pkg/models"
@@ -142,9 +145,14 @@ func (s *Server) handleEmailStar(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleBulkEmailAction(w http.ResponseWriter, r *http.Request) {
 	user := r.Context().Value("user").(*models.User)
-	mailboxID, err := uuid.Parse(chi.URLParam(r, "mailboxID"))
-	if err != nil {
+	mailboxIDStr := chi.URLParam(r, "mailboxID")
+	if _, err := uuid.Parse(mailboxIDStr); err != nil {
 		http.Error(w, "Invalid ID", http.StatusBadRequest)
+		return
+	}
+	mailboxID, mailboxes, err := s.getMailboxForUser(r, mailboxIDStr, user.ID)
+	if err != nil {
+		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
 
@@ -180,6 +188,12 @@ func (s *Server) handleBulkEmailAction(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Internal error", http.StatusInternalServerError)
 			return
 		}
+	case "archive":
+		if err := s.DB.BulkUpdateEmailStatus(r.Context(), ids, user.ID, models.StatusArchived); err != nil {
+			s.logger.Error("bulk archive failed", "error", err)
+			http.Error(w, "Internal error", http.StatusInternalServerError)
+			return
+		}
 	case "delete":
 		if err := s.DB.BulkUpdateEmailStatus(r.Context(), ids, user.ID, models.StatusDeleted); err != nil {
 			s.logger.Error("bulk delete failed", "error", err)
@@ -196,7 +210,6 @@ func (s *Server) handleBulkEmailAction(w http.ResponseWriter, r *http.Request) {
 		filter = "mail"
 	}
 	category := r.URL.Query().Get("category")
-	mailboxes, _ := s.DB.GetMailboxesByUserID(r.Context(), user.ID)
 	emails, err := s.DB.SearchEmails(r.Context(), mailboxID, user.ID, db.EmailFilter{View: filter, Category: category}, 50, nil, nil)
 
 	if err != nil {
@@ -244,6 +257,65 @@ func (s *Server) handleEmailDelete(w http.ResponseWriter, r *http.Request) {
 		dest = "/mailbox/" + email.MailboxID.String() + "?filter=sent"
 	}
 	htmxNavigate(w, r, dest)
+}
+
+func (s *Server) handleEmailArchive(w http.ResponseWriter, r *http.Request) {
+	user := r.Context().Value("user").(*models.User)
+	emailID, err := uuid.Parse(chi.URLParam(r, "emailID"))
+	if err != nil {
+		http.Error(w, "Invalid ID", http.StatusBadRequest)
+		return
+	}
+
+	email, err := s.DB.GetEmailByIDForUser(r.Context(), emailID, user.ID)
+	if err != nil {
+		s.logger.Error("failed to fetch email for archive", "email_id", emailID, "user_id", user.ID, "error", err)
+		http.Error(w, "Not found", http.StatusNotFound)
+		return
+	}
+
+	targetStatus := models.StatusArchived
+	toast := "Archived"
+	dest := "/mailbox/" + email.MailboxID.String() + "?filter=mail"
+	if email.Status == models.StatusArchived {
+		targetStatus = models.StatusInbox
+		toast = "Moved to inbox"
+		dest = "/mailbox/" + email.MailboxID.String() + "?filter=archived"
+	}
+
+	if err := s.DB.UpdateEmailStatus(r.Context(), emailID, user.ID, targetStatus); err != nil {
+		s.logger.Error("failed to toggle archive", "email_id", emailID, "error", err)
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("HX-Trigger", `{"showToast":"`+toast+`"}`)
+	htmxNavigate(w, r, dest)
+}
+
+func (s *Server) handleEmailMarkUnread(w http.ResponseWriter, r *http.Request) {
+	user := r.Context().Value("user").(*models.User)
+	emailID, err := uuid.Parse(chi.URLParam(r, "emailID"))
+	if err != nil {
+		http.Error(w, "Invalid ID", http.StatusBadRequest)
+		return
+	}
+
+	email, err := s.DB.GetEmailByIDForUser(r.Context(), emailID, user.ID)
+	if err != nil {
+		s.logger.Error("failed to fetch email for mark unread", "email_id", emailID, "user_id", user.ID, "error", err)
+		http.Error(w, "Not found", http.StatusNotFound)
+		return
+	}
+
+	if err := s.DB.MarkEmailRead(r.Context(), emailID, user.ID, false); err != nil {
+		s.logger.Error("failed to mark email unread", "email_id", emailID, "error", err)
+		http.Error(w, "Error", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("HX-Trigger", `{"showToast":"Marked as unread"}`)
+	htmxNavigate(w, r, "/mailbox/"+email.MailboxID.String()+"?filter=mail")
 }
 
 func (s *Server) handleEmailDeleteAndBlock(w http.ResponseWriter, r *http.Request) {
@@ -357,7 +429,16 @@ func (s *Server) handleEmailUnsubscribe(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, info.URL, strings.NewReader("List-Unsubscribe=One-Click"))
+	u, err := url.Parse(info.URL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		http.Error(w, "Invalid unsubscribe URL", http.StatusBadRequest)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), strings.NewReader("List-Unsubscribe=One-Click"))
 	if err != nil {
 		s.logger.Error("failed to build unsubscribe request", "url", info.URL, "error", err)
 		http.Error(w, "Failed to unsubscribe", http.StatusInternalServerError)
@@ -365,7 +446,7 @@ func (s *Server) handleEmailUnsubscribe(w http.ResponseWriter, r *http.Request) 
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := proxyHTTPClient.Do(req)
 	if err != nil {
 		s.logger.Error("unsubscribe request failed", "url", info.URL, "error", err)
 		http.Error(w, "Failed to unsubscribe", http.StatusInternalServerError)

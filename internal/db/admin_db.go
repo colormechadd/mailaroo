@@ -101,7 +101,7 @@ func (db *DB) DeleteAddressMapping(ctx context.Context, mailboxID, mappingID uui
 
 func (db *DB) ListUsers(ctx context.Context) ([]models.User, error) {
 	var users []models.User
-	err := db.SelectContext(ctx, &users, `SELECT id, username, password_hash, recovery_email, is_active, is_admin, custom_css FROM "user" ORDER BY username ASC`)
+	err := db.SelectContext(ctx, &users, `SELECT id, username, password_hash, recovery_email, is_active, is_admin, totp_enabled, custom_css FROM "user" ORDER BY username ASC`)
 	return users, err
 }
 

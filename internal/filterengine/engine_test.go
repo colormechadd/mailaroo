@@ -136,3 +136,73 @@ func TestMatch_InactiveRuleSkipped(t *testing.T) {
 		t.Fatalf("inactive rule should be skipped, got %v %v", matched, err)
 	}
 }
+
+func TestMatchAll_StopProcessingFalseMatchesMultiple(t *testing.T) {
+	e := &RuleEngine{}
+	r1 := rule(models.FilterActionMarkRead, true, false,
+		cond(models.FilterFieldSubject, models.FilterOperatorContains, new("invoice")),
+	)
+	r2 := rule(models.FilterActionStar, true, false,
+		cond(models.FilterFieldFrom, models.FilterOperatorContains, new("billing@")),
+	)
+	r3 := rule(models.FilterActionArchive, true, false,
+		cond(models.FilterFieldSubject, models.FilterOperatorContains, new("invoice")),
+	)
+	msg := &ParsedMessage{From: "billing@example.com", Subject: "Monthly Invoice"}
+
+	matched, err := e.MatchAll([]*models.FilterRule{r1, r2, r3}, msg)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(matched) != 3 {
+		t.Fatalf("expected 3 matched rules, got %d", len(matched))
+	}
+	if matched[0].ID != r1.ID || matched[1].ID != r2.ID || matched[2].ID != r3.ID {
+		t.Fatalf("expected rules in order [r1, r2, r3], got %v", matched)
+	}
+}
+
+func TestMatchAll_StopProcessingTrueStopsAtFirstStoppingRule(t *testing.T) {
+	e := &RuleEngine{}
+	r1 := rule(models.FilterActionMarkRead, true, false,
+		cond(models.FilterFieldSubject, models.FilterOperatorContains, new("alert")),
+	)
+	r2 := rule(models.FilterActionArchive, true, true,
+		cond(models.FilterFieldSubject, models.FilterOperatorContains, new("alert")),
+	)
+	r3 := rule(models.FilterActionDelete, true, false,
+		cond(models.FilterFieldSubject, models.FilterOperatorContains, new("alert")),
+	)
+	msg := &ParsedMessage{Subject: "Security Alert"}
+
+	matched, err := e.MatchAll([]*models.FilterRule{r1, r2, r3}, msg)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(matched) != 2 {
+		t.Fatalf("expected 2 matched rules (stopping at r2), got %d", len(matched))
+	}
+	if matched[0].ID != r1.ID || matched[1].ID != r2.ID {
+		t.Fatalf("expected [r1, r2], got %v", matched)
+	}
+}
+
+func TestMatchAll_InactiveStoppingRuleDoesNotStop(t *testing.T) {
+	e := &RuleEngine{}
+	r1 := rule(models.FilterActionDelete, true, true,
+		cond(models.FilterFieldSubject, models.FilterOperatorContains, new("hello")),
+	)
+	r1.IsActive = false
+	r2 := rule(models.FilterActionStar, true, false,
+		cond(models.FilterFieldSubject, models.FilterOperatorContains, new("hello")),
+	)
+	msg := &ParsedMessage{Subject: "hello world"}
+
+	matched, err := e.MatchAll([]*models.FilterRule{r1, r2}, msg)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(matched) != 1 || matched[0].ID != r2.ID {
+		t.Fatalf("expected only active rule r2 to match, got %v", matched)
+	}
+}

@@ -2,8 +2,13 @@ package templates
 
 // TOTPSetupFragment renders the QR code + secret + verification form (HTMX fragment).
 // CSRF token is sent via X-CSRF-Token header by the existing HTMX script.
-templ TOTPSetupFragment(secret string, qrDataURL string) {
+templ TOTPSetupFragment(secret string, qrDataURL string, errMsg string) {
 	<div id="totp-setup" class="mt-4 space-y-4 border-t border-gray-100 pt-4">
+		if errMsg != "" {
+			<div class="bg-red-50 border border-red-200 rounded-lg p-3" role="alert">
+				<p class="text-sm text-red-700">{ errMsg }</p>
+			</div>
+		}
 		<p class="text-sm text-gray-600">
 			Scan the QR code with your authenticator app (e.g. Google Authenticator, Authy), then enter the 6-digit code to confirm.
 		</p>

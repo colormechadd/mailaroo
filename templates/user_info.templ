@@ -1,11 +1,13 @@
 package templates
 
 import (
+	"time"
+
 	"github.com/colormechadd/mailaroo/pkg/models"
 	"github.com/google/uuid"
 )
 
-templ UserInfo(user *models.User, mailboxes []models.Mailbox, sendingAddresses []models.SendingAddress, sessions []models.WebmailSession) {
+templ UserInfo(user *models.User, mailboxes []models.Mailbox, sendingAddresses []models.SendingAddress, sessions []models.WebmailSession, currentSessionToken string) {
 	{{
 		closeURL := "/"
 		if id := getInboxID(mailboxes); id != uuid.Nil {
@@ -268,7 +270,7 @@ templ UserInfo(user *models.User, mailboxes []models.Mailbox, sendingAddresses [
 						</svg>
 						Active Sessions
 					</h2>
-					@SessionsList(sessions)
+					@SessionsList(sessions, currentSessionToken)
 				</section>
 
 				</div>
@@ -288,7 +290,7 @@ templ ChangePasswordMessage(msg string, isError bool) {
 	}
 }
 
-templ SessionsList(sessions []models.WebmailSession) {
+templ SessionsList(sessions []models.WebmailSession, currentSessionToken string) {
 	<div id="sessions-section" class="bg-white shadow rounded-lg overflow-hidden">
 		if len(sessions) == 0 {
 			<div class="p-4 text-sm text-gray-400">No active sessions.</div>
@@ -305,7 +307,10 @@ templ SessionsList(sessions []models.WebmailSession) {
 										Unknown IP
 									}
 								</span>
-								<span class="text-xs text-gray-400">{ s.CreateDatetime.Format("Jan 2, 2006 3:04 PM") }</span>
+								if currentSessionToken != "" && s.Token == currentSessionToken {
+									<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-green-100 text-green-700">Current</span>
+								}
+								<span class="text-xs text-gray-400" data-local-time={ s.CreateDatetime.Format(time.RFC3339) } data-format="full">{ s.CreateDatetime.Format("Jan 2, 2006 3:04 PM") }</span>
 							</div>
 							if s.UserAgent != nil {
 								<p class="text-xs text-gray-400 truncate mt-0.5">{ *s.UserAgent }</p>

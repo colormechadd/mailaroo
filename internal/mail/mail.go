@@ -56,11 +56,12 @@ func newEmailPolicy() *bluemonday.Policy {
 
 	// Links
 	p.AllowAttrs("href", "title", "target", "rel", "name").OnElements("a")
-	p.AllowURLSchemes("http", "https", "mailto", "data", "cid")
+	p.AllowURLSchemes("http", "https", "mailto", "cid")
 	p.AllowRelativeURLs(true)
 
 	// Images
 	p.AllowAttrs("src", "alt", "title", "width", "height", "border", "align", "hspace", "vspace").OnElements("img")
+	p.AllowDataURIImages()
 
 	// Font element
 	p.AllowAttrs("color", "face", "size").OnElements("font")
@@ -258,7 +259,7 @@ func (s *Service) Persist(ctx context.Context, opts PersistOptions) (*models.Ema
 			}
 
 			attID := uuid.New()
-			attKey := fmt.Sprintf("%s/%s/attachments/%s_%s%s", opts.MailboxID, emailID, attID, filename, aSuffix)
+			attKey := fmt.Sprintf("%s/%s/attachments/%s%s", opts.MailboxID, emailID, attID, aSuffix)
 
 			if err := s.storage.Save(ctx, attKey, bytes.NewReader(cData)); err != nil {
 				s.logger.Error("failed to save attachment to storage", "email_id", emailID, "filename", filename, "error", err)

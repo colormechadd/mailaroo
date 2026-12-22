@@ -89,9 +89,11 @@ func ValidateSender(ctx context.Context, p *Pipeline, ictx *IngestionContext) (S
 		case dmarc.PolicyNone:
 			return StatusPass, results, nil
 		case dmarc.PolicyReject, dmarc.PolicyQuarantine:
+			ictx.Quarantined = true
 			ictx.FilterAction = models.FilterActionQuarantine
 			return StatusQuarantined, results, nil
 		default:
+			ictx.Quarantined = true
 			ictx.FilterAction = models.FilterActionQuarantine
 			return StatusQuarantined, results, nil
 		}
@@ -108,6 +110,7 @@ func ValidateSender(ctx context.Context, p *Pipeline, ictx *IngestionContext) (S
 	}
 
 	// Both SPF and DKIM failed with no DMARC policy — conservative quarantine
+	ictx.Quarantined = true
 	ictx.FilterAction = models.FilterActionQuarantine
 	return StatusQuarantined, results, nil
 }

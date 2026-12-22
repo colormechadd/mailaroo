@@ -121,9 +121,63 @@ templ MailboxConfig(mailboxID uuid.UUID, mailboxName string, users []models.User
 							<p class="text-xs text-gray-300 mt-0.5">Create a rule to automatically sort incoming email</p>
 						</div>
 					} else {
-						<ul class="divide-y divide-gray-50">
+						<ul
+							class="divide-y divide-gray-50"
+							data-reorder-url={ "/mailbox/" + mailboxID.String() + "/filters/reorder" }
+							x-data="{
+								moveRule(btn, dir) {
+									const li = btn.closest('li');
+									const list = li.parentElement;
+									if (dir < 0 && li.previousElementSibling) {
+										list.insertBefore(li, li.previousElementSibling);
+									} else if (dir > 0 && li.nextElementSibling) {
+										list.insertBefore(li.nextElementSibling, li);
+									} else {
+										return;
+									}
+									const params = new URLSearchParams();
+									list.querySelectorAll('li[data-rule-id]').forEach(el => params.append('rule_id', el.dataset.ruleId));
+									const metaToken = document.querySelector('meta[name=csrf-token]')?.content || '';
+									fetch(list.dataset.reorderUrl, {
+										method: 'POST',
+										headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-Token': metaToken },
+										body: params
+									}).then(res => {
+										if (res.ok) {
+											if (window.mailarooToast) window.mailarooToast('Filter order saved', 'success');
+										} else {
+											if (window.mailarooToast) window.mailarooToast('Failed to save filter order', 'error');
+										}
+									}).catch(() => {
+										if (window.mailarooToast) window.mailarooToast('Failed to save filter order', 'error');
+									});
+								}
+							}"
+						>
 							for _, rule := range rules {
-								<li class="flex items-start gap-4 px-5 py-3">
+								<li class="flex items-start gap-4 px-5 py-3" data-rule-id={ rule.ID.String() }>
+									<div class="flex flex-col gap-0.5 flex-shrink-0 pt-0.5">
+										<button
+											type="button"
+											@click="moveRule($el, -1)"
+											class="text-gray-300 hover:text-purple-600 transition-colors cursor-pointer"
+											title="Move up"
+										>
+											<svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+												<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7" />
+											</svg>
+										</button>
+										<button
+											type="button"
+											@click="moveRule($el, 1)"
+											class="text-gray-300 hover:text-purple-600 transition-colors cursor-pointer"
+											title="Move down"
+										>
+											<svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+												<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+											</svg>
+										</button>
+									</div>
 									<div class="flex-1 min-w-0">
 										<div class="flex items-center gap-2 mb-0.5">
 											<span class="text-sm font-semibold text-gray-900 truncate">{ rule.Name }</span>

@@ -248,7 +248,7 @@ func (s *Server) Routes() http.Handler {
 	}
 	r.Use(s.slogLogger)
 	r.Use(chiMiddleware.Recoverer)
-	r.Use(securityHeaders)
+	r.Use(s.securityHeaders)
 	r.Use(htmxCacheHeaders)
 	r.Use(htmxCSRFMiddleware)
 
@@ -273,7 +273,6 @@ func (s *Server) Routes() http.Handler {
 
 	r.Get("/login", s.handleLoginGet)
 	r.Post("/login", s.handleLoginPost)
-	r.Get("/logout", s.handleLogout)
 	r.Post("/logout", s.handleLogout)
 	r.Get("/forgot-password", s.handleForgotPasswordGet)
 	r.Post("/forgot-password", s.handleForgotPasswordPost)
@@ -299,6 +298,8 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/email/{emailID}/headers", s.handleEmailHeaders)
 			r.Get("/email/{emailID}/pipeline", s.handleEmailPipeline)
 			r.Post("/email/{emailID}/star", s.handleEmailStar)
+			r.Post("/email/{emailID}/archive", s.handleEmailArchive)
+			r.Post("/email/{emailID}/unread", s.handleEmailMarkUnread)
 			r.Post("/email/{emailID}/delete", s.handleEmailDelete)
 			r.Post("/email/{emailID}/release", s.handleEmailRelease)
 			r.Post("/email/{emailID}/mark-spam", s.handleEmailMarkSpam)

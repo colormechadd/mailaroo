@@ -247,7 +247,7 @@ func runTrashPurge(ctx context.Context, database *db.DB, store storage.Storage) 
 		case <-ticker.C:
 			trashpurge.Run(database, store)
 		case <-ctx.Done():
-			log.Info("Stopped rate limit cleaner")
+			log.Info("Stopped trash purge")
 			return
 		}
 	}
@@ -258,8 +258,10 @@ func runWebServer(ctx context.Context, cfg *config.Config, webServer *web.Server
 	log.Info("Starting web server")
 
 	srv := &http.Server{
-		Addr:    fmt.Sprintf(":%d", cfg.WebPort),
-		Handler: webServer.Routes(),
+		Addr:              fmt.Sprintf(":%d", cfg.WebPort),
+		Handler:           webServer.Routes(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	go func() {

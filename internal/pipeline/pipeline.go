@@ -133,6 +133,8 @@ type IngestionContext struct {
 	EmailID             uuid.UUID
 	MatchedFilterRuleID *uuid.UUID
 	FilterAction        string
+	FilterActions       []string
+	Quarantined         bool
 	IsRead              bool
 	Category            string
 }

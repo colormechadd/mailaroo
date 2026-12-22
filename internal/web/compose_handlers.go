@@ -177,6 +177,7 @@ func (s *Server) handleCompose(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleEmailSend(w http.ResponseWriter, r *http.Request) {
 	user := r.Context().Value("user").(*models.User)
 
+	r.Body = http.MaxBytesReader(w, r.Body, 55<<20)
 	if err := r.ParseMultipartForm(50 * 1024 * 1024); err != nil {
 		s.logger.Error("failed to parse multipart form", "error", err)
 		http.Error(w, "Failed to parse form", http.StatusBadRequest)
@@ -236,6 +237,7 @@ func (s *Server) handleEmailSend(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, fmt.Sprintf("Attachment %q rejected: %s", fileHeader.Filename, err.Error()), http.StatusBadRequest)
 			return
 		}
+		defer vf.content.Close()
 		outMsg.Attachments = append(outMsg.Attachments, outbound.Attachment{
 			Filename:    vf.header.Filename,
 			ContentType: vf.detectedMIME,

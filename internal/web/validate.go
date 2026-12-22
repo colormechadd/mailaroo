@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"path/filepath"
@@ -48,6 +49,22 @@ var dangerousExtensions = map[string]bool{
 	".gadget": true, ".msp": true, ".scf": true, ".lnk": true,
 	".inf": true, ".sct": true, ".vb": true, ".jse": true,
 	".vbe": true, ".msh": true, ".mshxml": true,
+	".html": true, ".htm": true, ".xhtml": true,
+	".svg": true, ".svgz": true,
+}
+
+var safeDocumentExtensions = map[string]bool{
+	".txt":  true,
+	".csv":  true,
+	".doc":  true,
+	".xls":  true,
+	".ppt":  true,
+	".docx": true,
+	".xlsx": true,
+	".pptx": true,
+	".odt":  true,
+	".ods":  true,
+	".odp":  true,
 }
 
 type validatedFile struct {
@@ -71,9 +88,20 @@ func validateAttachment(fileHeader *multipart.FileHeader) (*validatedFile, error
 	n, _ := io.ReadFull(f, buf)
 	buf = buf[:n]
 
-	detected := http.DetectContentType(buf)
+	rawDetected := http.DetectContentType(buf)
+	detected, _, err := mime.ParseMediaType(rawDetected)
+	if err != nil || detected == "" {
+		detected = rawDetected
+	}
 
-	if !allowedMIMETypes[detected] {
+	allowed := allowedMIMETypes[detected]
+	if !allowed && safeDocumentExtensions[ext] {
+		if detected == "text/plain" || detected == "application/zip" || detected == "application/octet-stream" {
+			allowed = true
+		}
+	}
+
+	if !allowed {
 		webLog.Warn("attachment with unallowed MIME type rejected", "filename", fileHeader.Filename, "detected", detected, "provided", fileHeader.Header.Get("Content-Type"))
 		f.Close()
 		return nil, fmt.Errorf("file type %q is not allowed for attachments", detected)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"image/png"
+	"net"
 	"net/http"
 	"time"
 
@@ -32,6 +33,17 @@ func (s *Server) handleTOTPVerifyGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleTOTPVerifyPost(w http.ResponseWriter, r *http.Request) {
+	remoteIP, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if remoteIP == "" {
+		remoteIP = r.RemoteAddr
+	}
+
+	if s.loginLimiter(remoteIP).Tokens() < 1 {
+		s.logger.Warn("TOTP verification rate limited", "ip", remoteIP)
+		http.Error(w, "Too many failed attempts, please try again later", http.StatusTooManyRequests)
+		return
+	}
+
 	cookie, err := r.Cookie("mailaroo_totp_pending")
 	if err != nil {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -56,6 +68,11 @@ func (s *Server) handleTOTPVerifyPost(w http.ResponseWriter, r *http.Request) {
 	if !valid {
 		idx := auth.VerifyBackupCode(code, user.TOTPBackupCodes)
 		if idx < 0 {
+			if !s.loginLimiter(remoteIP).Allow() {
+				s.logger.Warn("TOTP verification rate limited", "ip", remoteIP)
+				http.Error(w, "Too many failed attempts, please try again later", http.StatusTooManyRequests)
+				return
+			}
 			templates.TOTPVerifyPage("Invalid code. Please try again.", csrf.Token(r)).Render(r.Context(), w)
 			return
 		}
@@ -128,7 +145,7 @@ func (s *Server) handleTOTPSetupGet(w http.ResponseWriter, r *http.Request) {
 	}
 	qrDataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
 
-	templates.TOTPSetupFragment(key.Secret(), qrDataURL).Render(r.Context(), w)
+	templates.TOTPSetupFragment(key.Secret(), qrDataURL, "").Render(r.Context(), w)
 }
 
 func (s *Server) handleTOTPEnablePost(w http.ResponseWriter, r *http.Request) {
@@ -164,7 +181,7 @@ func (s *Server) handleTOTPEnablePost(w http.ResponseWriter, r *http.Request) {
 		qrDataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
 		// Re-store so the pending entry remains valid for the next attempt.
 		s.storePendingTOTPSetup(user.ID, secret)
-		templates.TOTPSetupFragment(secret, qrDataURL).Render(r.Context(), w)
+		templates.TOTPSetupFragment(secret, qrDataURL, "Invalid verification code. Please try again.").Render(r.Context(), w)
 		return
 	}
 

@@ -6,9 +6,14 @@ import (
 	"github.com/colormechadd/mailaroo/pkg/models"
 )
 
-// Finalize sets the final email status and flags based on any matched filter rule action.
+// Finalize sets the final email status and flags based on any matched filter rule actions.
 func Finalize(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepStatus, any, error) {
-	status, isRead, isStar := resolveFilterAction(ictx.FilterAction)
+	actions := ictx.FilterActions
+	if len(actions) == 0 && ictx.FilterAction != "" {
+		actions = []string{ictx.FilterAction}
+	}
+
+	status, isRead, isStar := resolveFilterActions(actions, ictx.Quarantined)
 
 	if err := p.db.SetEmailFields(ctx, ictx.EmailID, isRead, isStar, status); err != nil {
 		return StatusError, nil, err
@@ -18,19 +23,34 @@ func Finalize(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepSta
 	return StatusPass, map[string]any{"status": status}, nil
 }
 
-func resolveFilterAction(action string) (status models.EmailStatus, isRead bool, isStar bool) {
-	switch action {
-	case models.FilterActionArchive:
-		return models.StatusArchived, false, false
-	case models.FilterActionDelete:
-		return models.StatusDeleted, false, false
-	case models.FilterActionMarkRead:
-		return models.StatusInbox, true, false
-	case models.FilterActionStar:
-		return models.StatusInbox, false, true
-	case models.FilterActionQuarantine:
-		return models.StatusQuarantined, false, false
-	default:
-		return models.StatusInbox, false, false
+func resolveFilterActions(actions []string, quarantined bool) (status models.EmailStatus, isRead bool, isStar bool) {
+	status = models.StatusInbox
+	if quarantined {
+		status = models.StatusQuarantined
 	}
+
+	for _, action := range actions {
+		switch action {
+		case models.FilterActionArchive:
+			if status == models.StatusInbox {
+				status = models.StatusArchived
+			}
+		case models.FilterActionDelete:
+			status = models.StatusDeleted
+		case models.FilterActionMarkRead:
+			isRead = true
+		case models.FilterActionStar:
+			isStar = true
+		case models.FilterActionQuarantine:
+			if status != models.StatusDeleted {
+				status = models.StatusQuarantined
+			}
+		}
+	}
+
+	if quarantined && status != models.StatusDeleted {
+		status = models.StatusQuarantined
+	}
+
+	return status, isRead, isStar
 }

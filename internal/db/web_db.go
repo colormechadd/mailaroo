@@ -28,7 +28,7 @@ type WebDB interface {
 	GetWebmailSession(ctx context.Context, token string) (*models.WebmailSession, error)
 	ExpireWebmailSession(ctx context.Context, token string) error
 	ListActiveSessions(ctx context.Context, userID uuid.UUID) ([]models.WebmailSession, error)
-	ExpireWebmailSessionByID(ctx context.Context, sessionID uuid.UUID) error
+	ExpireWebmailSessionByID(ctx context.Context, sessionID, userID uuid.UUID) error
 	GetUserByID(ctx context.Context, id uuid.UUID) (*models.User, error)
 	GetMailboxesByUserID(ctx context.Context, userID uuid.UUID) ([]models.Mailbox, error)
 	SearchEmails(ctx context.Context, mailboxID, userID uuid.UUID, f EmailFilter, limit int, cursorTime *time.Time, cursorID *uuid.UUID) ([]models.Email, error)
@@ -136,8 +136,8 @@ func (db *DB) ListActiveSessions(ctx context.Context, userID uuid.UUID) ([]model
 	return sessions, err
 }
 
-func (db *DB) ExpireWebmailSessionByID(ctx context.Context, sessionID uuid.UUID) error {
-	_, err := db.ExecContext(ctx, `UPDATE webmail_session SET expires_datetime = CURRENT_TIMESTAMP WHERE id = $1`, sessionID)
+func (db *DB) ExpireWebmailSessionByID(ctx context.Context, sessionID, userID uuid.UUID) error {
+	_, err := db.ExecContext(ctx, `UPDATE webmail_session SET expires_datetime = CURRENT_TIMESTAMP WHERE id = $1 AND user_id = $2`, sessionID, userID)
 	return err
 }
 
@@ -170,6 +170,8 @@ func viewConditions(view string) []string {
 		return []string{"e.status = 'QUARANTINED'"}
 	case "deleted":
 		return []string{"e.status = 'DELETED'"}
+	case "archived":
+		return []string{"e.status = 'ARCHIVED'"}
 	case "sent":
 		return []string{"e.direction = 'OUTBOUND'", "e.status != 'DELETED'"}
 	case "all":
@@ -306,6 +308,8 @@ func (db *DB) CountEmailsByMailboxID(ctx context.Context, mailboxID uuid.UUID, f
 		whereClause = "mailbox_id = $1 AND status = 'QUARANTINED'"
 	case "deleted":
 		whereClause = "mailbox_id = $1 AND status = 'DELETED'"
+	case "archived":
+		whereClause = "mailbox_id = $1 AND status = 'ARCHIVED'"
 	case "sent":
 		whereClause = "mailbox_id = $1 AND direction = 'OUTBOUND' AND status != 'DELETED'"
 	case "all":
@@ -438,7 +442,7 @@ func (db *DB) BulkMarkEmailRead(ctx context.Context, ids []uuid.UUID, userID uui
 		SET is_read = $1, read_datetime = $2
 		FROM mailbox_user mu
 		WHERE e.mailbox_id = mu.mailbox_id AND e.id = ANY($3) AND mu.user_id = $4 AND mu.is_active = TRUE
-	`, read, readTime, ids, userID)
+	`, read, readTime, pq.Array(ids), userID)
 	return err
 }
 
@@ -448,7 +452,7 @@ func (db *DB) BulkUpdateEmailStatus(ctx context.Context, ids []uuid.UUID, userID
 		SET status = $1
 		FROM mailbox_user mu
 		WHERE e.mailbox_id = mu.mailbox_id AND e.id = ANY($2) AND mu.user_id = $3 AND mu.is_active = TRUE
-	`, status, ids, userID)
+	`, status, pq.Array(ids), userID)
 	return err
 }
 

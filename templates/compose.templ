@@ -79,7 +79,7 @@ templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, i
 		}
 	}}
 	<div class="flex-1 flex flex-col h-full bg-white overflow-hidden"
-		 x-data={ fmt.Sprintf("{ sending: false, draftTimer: null, attachments: [], isHTML: %v, showCc: %v, showBcc: %v, focusField: %q, scheduleDraftSave() { if (this.sending) return; clearTimeout(this.draftTimer); this.draftTimer = setTimeout(() => { if (this.sending) return; const form = document.getElementById('compose-form'); if (!form) return; htmx.ajax('POST', '/draft', { source: form, target: '#draft-status', swap: 'innerHTML' }); }, 2000); }, cancelDraftSave() { clearTimeout(this.draftTimer); this.draftTimer = null; }, handleFiles(files) { Array.from(files).forEach(file => { if (!this.attachments.find(a => a.name === file.name && a.size === file.size)) { this.attachments.push(file); } }); this.syncFiles(); }, removeFile(index) { this.attachments.splice(index, 1); this.syncFiles(); }, syncFiles() { const dt = new DataTransfer(); this.attachments.forEach(file => dt.items.add(file)); this.$refs.fileInput.files = dt.files; } }", startIsHTML, cc != "", bcc != "", focusField) }
+		 x-data={ fmt.Sprintf("{ sending: false, dragging: false, draftTimer: null, attachments: [], isHTML: %v, showCc: %v, showBcc: %v, focusField: %q, switchToPlain() { if (!this.isHTML) return; const trix = document.querySelector('trix-editor'); const body = document.getElementById('body'); const text = trix?.editor?.getDocument()?.toString() || ''; if (body && text.trim() !== '') { body.value = text.replace(/\\n$/, ''); } this.isHTML = false; }, switchToHTML() { if (this.isHTML) return; const trix = document.querySelector('trix-editor'); const body = document.getElementById('body'); if (trix?.editor && body && body.value.trim() !== '') { const escaped = body.value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\\n/g, '<br>'); trix.editor.loadHTML(escaped); } this.isHTML = true; }, scheduleDraftSave() { if (this.sending) return; clearTimeout(this.draftTimer); this.draftTimer = setTimeout(() => { if (this.sending) return; const form = document.getElementById('compose-form'); if (!form) return; htmx.ajax('POST', '/draft', { source: form, target: '#draft-status', swap: 'innerHTML' }); }, 2000); }, cancelDraftSave() { clearTimeout(this.draftTimer); this.draftTimer = null; }, handleFiles(files) { Array.from(files).forEach(file => { if (!this.attachments.find(a => a.name === file.name && a.size === file.size)) { this.attachments.push(file); } }); this.syncFiles(); }, removeFile(index) { this.attachments.splice(index, 1); this.syncFiles(); }, syncFiles() { const dt = new DataTransfer(); this.attachments.forEach(file => dt.items.add(file)); this.$refs.fileInput.files = dt.files; } }", startIsHTML, cc != "", bcc != "", focusField) }
 		 x-init="$nextTick(() => { if (focusField === 'to') { document.getElementById('to')?.focus(); } else if (focusField === 'subject') { document.getElementById('subject')?.focus(); } else if (!isHTML) { document.getElementById('body')?.focus(); } })">
 		<header class="h-16 border-b border-purple-100 flex items-center justify-between px-8 bg-white/80 backdrop-blur-sm sticky top-0 z-10">
 			<div class="flex items-center space-x-4">
@@ -87,7 +87,7 @@ templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, i
 				<div class="flex items-center bg-gray-100 rounded-lg p-1 ml-4">
 					<button 
 						type="button"
-						@click="isHTML = false"
+						@click="switchToPlain()"
 						class="px-3 py-1 text-xs font-bold rounded-md transition-all cursor-pointer"
 						:class="!isHTML ? 'bg-white text-purple-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'"
 					>
@@ -95,7 +95,7 @@ templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, i
 					</button>
 					<button 
 						type="button"
-						@click="isHTML = true"
+						@click="switchToHTML()"
 						class="px-3 py-1 text-xs font-bold rounded-md transition-all cursor-pointer"
 						:class="isHTML ? 'bg-white text-purple-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'"
 					>
@@ -207,7 +207,7 @@ templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, i
 							
 							<!-- Rich Text Editor (Trix) -->
 							<div x-show="isHTML" class="border border-purple-100 focus-within:border-purple-500 transition-all rounded-xl bg-white overflow-hidden shadow-sm">
-								<input id="body_html" type="hidden" name="body_html" value={ bodyHTML }/>
+								<input id="body_html" type="hidden" name="body_html" value={ bodyHTML } :disabled="!isHTML"/>
 								<trix-editor
 									input="body_html"
 									class="trix-content outline-none font-sans text-gray-800 leading-relaxed"
@@ -223,6 +223,7 @@ templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, i
 									name="body"
 									rows="12"
 									:required="!isHTML"
+									:disabled="isHTML"
 									placeholder="Write your message here..."
 									class="block w-full bg-gray-50 border-0 border-b-2 border-transparent focus:border-purple-500 focus:bg-white focus:ring-0 rounded-t-lg px-4 py-4 text-gray-900 transition-all resize-none font-sans leading-relaxed"
 								>{ body }</textarea>
@@ -234,7 +235,13 @@ templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, i
 							<label class="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-2 px-1">Attachments</label>
 							<div class="space-y-4">
 								<div class="flex items-center justify-center w-full">
-									<label class="flex flex-col items-center justify-center w-full h-32 border-2 border-purple-100 border-dashed rounded-xl cursor-pointer bg-gray-50 hover:bg-purple-50 transition-colors">
+									<label
+										class="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed rounded-xl cursor-pointer hover:bg-purple-50 transition-colors"
+										:class="dragging ? 'border-purple-500 bg-purple-50' : 'border-purple-100 bg-gray-50'"
+										@dragover.prevent="dragging = true"
+										@dragleave.prevent="dragging = false"
+										@drop.prevent="dragging = false; handleFiles($event.dataTransfer.files)"
+									>
 										<div class="flex flex-col items-center justify-center pt-5 pb-6">
 											<svg class="w-8 h-8 mb-3 text-purple-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
 												<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />

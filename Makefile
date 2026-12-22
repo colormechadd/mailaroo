@@ -1,10 +1,10 @@
 .PHONY: build run test clean migrate-up migrate-down templ
 
 build: generate
-	go build -o mailaroo cmd/mailaroo/*.go
+	go build -o mailaroo ./cmd/mailaroo
 
 run: build
-	./mailaroo serve
+	./mailaroo
 
 test: generate
 	go test ./...

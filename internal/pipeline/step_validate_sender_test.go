@@ -21,6 +21,6 @@ func TestValidateSender(t *testing.T) {
 		status, _, err := ValidateSender(ctx, p, ictx)
 		assert.NoError(t, err)
 		// We expect a result (likely Fail if on loopback without valid DKIM)
-		assert.Contains(t, []StepStatus{StatusPass, StatusFail, StatusError}, status)
+		assert.Contains(t, []StepStatus{StatusPass, StatusFail, StatusQuarantined, StatusError}, status)
 	})
 }

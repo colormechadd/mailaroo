@@ -38,6 +38,28 @@ func (e *RuleEngine) Match(rules []*models.FilterRule, msg *ParsedMessage) (*mod
 	return nil, nil
 }
 
+// MatchAll returns all active rules that match msg in order, stopping after
+// the first matching rule with StopProcessing set to true.
+func (e *RuleEngine) MatchAll(rules []*models.FilterRule, msg *ParsedMessage) ([]*models.FilterRule, error) {
+	var matched []*models.FilterRule
+	for _, rule := range rules {
+		if !rule.IsActive {
+			continue
+		}
+		ok, err := e.evaluateRule(rule, msg)
+		if err != nil {
+			return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
+		}
+		if ok {
+			matched = append(matched, rule)
+			if rule.StopProcessing {
+				break
+			}
+		}
+	}
+	return matched, nil
+}
+
 func (e *RuleEngine) evaluateRule(rule *models.FilterRule, msg *ParsedMessage) (bool, error) {
 	if len(rule.Conditions) == 0 {
 		return false, nil

@@ -18,11 +18,13 @@ import (
 var privateIPNets = func() []*net.IPNet {
 	var nets []*net.IPNet
 	for _, cidr := range []string{
-		"127.0.0.0/8",
+		"0.0.0.0/8",
 		"10.0.0.0/8",
+		"100.64.0.0/10",
+		"127.0.0.0/8",
+		"169.254.0.0/16",
 		"172.16.0.0/12",
 		"192.168.0.0/16",
-		"169.254.0.0/16",
 		"::1/128",
 		"fc00::/7",
 		"fe80::/10",
@@ -34,6 +36,15 @@ var privateIPNets = func() []*net.IPNet {
 }()
 
 func isPrivateIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	if ip4 := ip.To4(); ip4 != nil {
+		ip = ip4
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+		return true
+	}
 	for _, ipNet := range privateIPNets {
 		if ipNet.Contains(ip) {
 			return true
@@ -72,6 +83,9 @@ var proxyHTTPClient = &http.Client{
 		if len(via) >= 5 {
 			return fmt.Errorf("proxy: too many redirects")
 		}
+		if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+			return fmt.Errorf("proxy: disallowed redirect scheme %q", req.URL.Scheme)
+		}
 		return nil
 	},
 }
@@ -106,7 +120,7 @@ func (s *Server) handleProxyImage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Maileroo-ImageProxy/1.0)")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Mailaroo-ImageProxy/1.0)")
 	req.Header.Set("Via", "1.1 mailaroo-image-proxy")
 	if v := r.Header.Get("If-None-Match"); v != "" {
 		req.Header.Set("If-None-Match", v)

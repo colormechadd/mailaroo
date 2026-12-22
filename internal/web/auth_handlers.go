@@ -26,6 +26,12 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		remoteIP = r.RemoteAddr
 	}
 
+	if s.loginLimiter(remoteIP).Tokens() < 1 {
+		s.logger.Warn("login rate limited", "ip", remoteIP)
+		http.Error(w, "Too many failed login attempts, please try again later", http.StatusTooManyRequests)
+		return
+	}
+
 	username := r.FormValue("username")
 	password := r.FormValue("password")
 
@@ -253,8 +259,12 @@ func (s *Server) handleResetPasswordPost(w http.ResponseWriter, r *http.Request)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
-// publicURL builds an absolute base URL from the incoming request.
+// publicURL returns the configured canonical base URL when set, otherwise
+// falls back to building an absolute base URL from the incoming request.
 func (s *Server) publicURL(r *http.Request) string {
+	if base := strings.TrimRight(strings.TrimSpace(s.Config.Web.BaseURL), "/"); base != "" {
+		return base
+	}
 	scheme := "http"
 	if r.TLS != nil || s.secureCookies {
 		scheme = "https"
