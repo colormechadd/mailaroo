@@ -151,12 +151,12 @@ templ MailboxContent(mailboxID uuid.UUID, filter string, emails []models.Email, 
 				</button>
 			</div>
 
-			<div class="flex-1 max-w-2xl px-8">
+			<div class="flex-1 max-w-2xl px-8 flex items-center gap-2">
 				<form
 					hx-get={ "/mailbox/" + mailboxID.String() + "/search" }
 					hx-target="#main-content"
 					hx-push-url="true"
-					class="relative group"
+					class="relative group flex-1"
 				>
 					<span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 group-focus-within:text-purple-500 transition-colors">
 						<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -171,6 +171,7 @@ templ MailboxContent(mailboxID uuid.UUID, filter string, emails []models.Email, 
 						class="w-full bg-gray-100 border-none rounded-xl py-2.5 pl-10 pr-4 text-sm focus:ring-2 focus:ring-purple-200 focus:bg-white transition-all outline-none"
 					/>
 				</form>
+				@HelpIconLink("/docs/user/mail-and-search#searching-email", "Search syntax help (from:, to:, subject:)")
 			</div>
 		</header>
 

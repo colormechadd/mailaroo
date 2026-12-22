@@ -75,6 +75,11 @@ templ regexHelpPopover() {
 				</tbody>
 			</table>
 			<p class="text-gray-500">Special chars <code class="bg-gray-100 px-1 rounded">. + ( )</code> must be escaped with <code class="bg-gray-100 px-1 rounded">\</code>.</p>
+			<div class="pt-2 border-t border-gray-100">
+				<a href="/docs/admin/address-mappings" class="text-purple-600 hover:text-purple-800 font-semibold hover:underline">
+					Full address mapping docs →
+				</a>
+			</div>
 		</div>
 	</div>
 }
@@ -179,7 +184,16 @@ templ AdminDashboard(user *models.User, activeSection string, content templ.Comp
 					</div>
 				</div>
 				@AdminSidebarNav(activeSection, false)
-				<div class="px-4 py-2 border-t border-purple-100">
+				<div class="px-4 py-2 border-t border-purple-100 space-y-1">
+					<a
+						href="/docs"
+						class="flex items-center gap-3 px-4 py-2 text-sm font-medium rounded-lg transition-colors text-gray-500 hover:text-purple-600 hover:bg-purple-50/50"
+					>
+						<div class="h-5 w-5 text-gray-400">
+							@IconBook()
+						</div>
+						Documentation
+					</a>
 					<a
 						href="/"
 						class="flex items-center gap-3 px-4 py-2 text-sm font-medium rounded-lg transition-colors text-gray-500 hover:text-purple-600 hover:bg-purple-50/50"

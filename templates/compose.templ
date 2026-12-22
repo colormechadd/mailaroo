@@ -7,7 +7,6 @@ import (
 	"github.com/colormechadd/mailaroo/pkg/models"
 )
 
-
 // addressAutocomplete wraps an address input with contact search dropdown.
 templ addressAutocomplete(fieldID, fieldName, label, value string, required bool) {
 	<div
@@ -67,9 +66,8 @@ templ addressAutocomplete(fieldID, fieldName, label, value string, required bool
 	</div>
 }
 
-templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, inReplyTo, references, draftID, title, body, bodyHTML string) {
+templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, inReplyTo, references, draftID, title, body, bodyHTML, bodyMode string) {
 	{{
-		startIsHTML := bodyHTML != "" || body == ""
 		focusField := "to"
 		if to != "" {
 			focusField = "subject"
@@ -77,37 +75,29 @@ templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, i
 				focusField = "body"
 			}
 		}
+		initialMarkdown := ""
+		initialPlain := body
+		if bodyMode == "markdown" {
+			initialMarkdown = body
+			initialPlain = ""
+		}
 	}}
-	<div class="flex-1 flex flex-col h-full bg-white overflow-hidden"
-		 x-data={ fmt.Sprintf("{ sending: false, dragging: false, draftTimer: null, attachments: [], isHTML: %v, showCc: %v, showBcc: %v, focusField: %q, switchToPlain() { if (!this.isHTML) return; const trix = document.querySelector('trix-editor'); const body = document.getElementById('body'); const text = trix?.editor?.getDocument()?.toString() || ''; if (body && text.trim() !== '') { body.value = text.replace(/\\n$/, ''); } this.isHTML = false; }, switchToHTML() { if (this.isHTML) return; const trix = document.querySelector('trix-editor'); const body = document.getElementById('body'); if (trix?.editor && body && body.value.trim() !== '') { const escaped = body.value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\\n/g, '<br>'); trix.editor.loadHTML(escaped); } this.isHTML = true; }, scheduleDraftSave() { if (this.sending) return; clearTimeout(this.draftTimer); this.draftTimer = setTimeout(() => { if (this.sending) return; const form = document.getElementById('compose-form'); if (!form) return; htmx.ajax('POST', '/draft', { source: form, target: '#draft-status', swap: 'innerHTML' }); }, 2000); }, cancelDraftSave() { clearTimeout(this.draftTimer); this.draftTimer = null; }, handleFiles(files) { Array.from(files).forEach(file => { if (!this.attachments.find(a => a.name === file.name && a.size === file.size)) { this.attachments.push(file); } }); this.syncFiles(); }, removeFile(index) { this.attachments.splice(index, 1); this.syncFiles(); }, syncFiles() { const dt = new DataTransfer(); this.attachments.forEach(file => dt.items.add(file)); this.$refs.fileInput.files = dt.files; } }", startIsHTML, cc != "", bcc != "", focusField) }
-		 x-init="$nextTick(() => { if (focusField === 'to') { document.getElementById('to')?.focus(); } else if (focusField === 'subject') { document.getElementById('subject')?.focus(); } else if (!isHTML) { document.getElementById('body')?.focus(); } })">
+	<div
+		class="flex-1 flex flex-col h-full bg-white overflow-hidden"
+		x-data={ fmt.Sprintf("mailarooCompose({ initialMode: %q, showCc: %v, showBcc: %v, focusField: %q })", bodyMode, cc != "", bcc != "", focusField) }
+	>
 		<header class="h-16 border-b border-purple-100 flex items-center justify-between px-8 bg-white/80 backdrop-blur-sm sticky top-0 z-10">
 			<div class="flex items-center space-x-4">
 				<h2 class="text-lg font-bold text-gray-900 uppercase tracking-tight">{ title }</h2>
-				<div class="flex items-center bg-gray-100 rounded-lg p-1 ml-4">
-					<button 
-						type="button"
-						@click="switchToPlain()"
-						class="px-3 py-1 text-xs font-bold rounded-md transition-all cursor-pointer"
-						:class="!isHTML ? 'bg-white text-purple-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'"
-					>
-						Plain Text
-					</button>
-					<button 
-						type="button"
-						@click="switchToHTML()"
-						class="px-3 py-1 text-xs font-bold rounded-md transition-all cursor-pointer"
-						:class="isHTML ? 'bg-white text-purple-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'"
-					>
-						Rich Text
-					</button>
-				</div>
 			</div>
-			<button type="button" class="text-gray-400 hover:text-gray-600 transition-colors cursor-pointer p-2 hover:bg-gray-100 rounded-full" @click="cancelDraftSave(); if (window.history.length > 1) { history.back(); } else { window.location.href = '/'; }" title="Cancel">
-				<svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-				</svg>
-			</button>
+			<div class="flex items-center gap-2">
+				@HelpLink("/docs/user/compose-and-contacts#composer-modes-markdown-composer", "Help")
+				<button type="button" class="text-gray-400 hover:text-gray-600 transition-colors cursor-pointer p-2 hover:bg-gray-100 rounded-full" @click="cancelDraftSave(); if (window.history.length > 1) { history.back(); } else { window.location.href = '/'; }" title="Cancel">
+					<svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+					</svg>
+				</button>
+			</div>
 		</header>
 
 		<div class="flex-1 overflow-y-auto p-8">
@@ -125,14 +115,16 @@ templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, i
 					@htmx:send-error.camel="sending = false"
 					class="space-y-6"
 				>
+					<input type="hidden" name="body_mode" :value="mode"/>
+
 					<div class="grid grid-cols-1 gap-6">
 						<!-- From Address -->
 						<div>
 							<label for="from_id" class="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-2 px-1">From</label>
 							<div class="relative">
-								<select 
-									id="from_id" 
-									name="from_id" 
+								<select
+									id="from_id"
+									name="from_id"
 									required
 									class="block w-full bg-gray-50 border-0 border-b-2 border-transparent focus:border-purple-500 focus:bg-white focus:ring-0 rounded-t-lg px-4 py-3 text-gray-900 transition-all cursor-pointer appearance-none font-medium"
 								>
@@ -183,10 +175,10 @@ templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, i
 						<!-- Subject -->
 						<div>
 							<label for="subject" class="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-2 px-1">Subject</label>
-							<input 
-								type="text" 
-								id="subject" 
-								name="subject" 
+							<input
+								type="text"
+								id="subject"
+								name="subject"
 								required
 								value={ subject }
 								placeholder="Enter subject..."
@@ -200,33 +192,138 @@ templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, i
 
 						<!-- Body -->
 						<div class="space-y-2">
-							<label for="body" class="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-2 px-1">
-								<span x-show="!isHTML">Message (Plain Text)</span>
-								<span x-show="isHTML">Message (Rich Text)</span>
-							</label>
-							
+							<div class="flex flex-wrap items-center justify-between gap-2 px-1">
+								<label class="block text-xs font-bold text-gray-500 uppercase tracking-wider">
+									<span>Message</span>
+									<span x-show="mode === 'markdown'" x-cloak class="ml-1.5 font-normal normal-case tracking-normal text-gray-400">(sends formatted HTML + plain text)</span>
+								</label>
+								<div class="flex items-center bg-gray-100 rounded-lg p-1" role="tablist" aria-label="Composer format">
+									<button
+										type="button"
+										role="tab"
+										:aria-selected="mode === 'plain'"
+										@click="setMode('plain')"
+										class="px-3 py-1 text-xs font-bold rounded-md transition-all cursor-pointer"
+										:class="mode === 'plain' ? 'bg-white text-purple-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'"
+									>
+										Plain Text
+									</button>
+									<button
+										type="button"
+										role="tab"
+										:aria-selected="mode === 'html'"
+										@click="setMode('html')"
+										class="px-3 py-1 text-xs font-bold rounded-md transition-all cursor-pointer"
+										:class="mode === 'html' ? 'bg-white text-purple-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'"
+									>
+										Rich Text
+									</button>
+									<button
+										type="button"
+										role="tab"
+										:aria-selected="mode === 'markdown'"
+										@click="setMode('markdown')"
+										class="px-3 py-1 text-xs font-bold rounded-md transition-all cursor-pointer"
+										:class="mode === 'markdown' ? 'bg-white text-purple-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'"
+									>
+										Markdown
+									</button>
+								</div>
+							</div>
+
 							<!-- Rich Text Editor (Trix) -->
-							<div x-show="isHTML" class="border border-purple-100 focus-within:border-purple-500 transition-all rounded-xl bg-white overflow-hidden shadow-sm">
-								<input id="body_html" type="hidden" name="body_html" value={ bodyHTML } :disabled="!isHTML"/>
+							<div x-show="mode === 'html'" class="border border-purple-100 focus-within:border-purple-500 transition-all rounded-xl bg-white overflow-hidden shadow-sm">
+								<input id="body_html" type="hidden" name="body_html" value={ bodyHTML } :disabled="mode !== 'html'"/>
 								<trix-editor
 									input="body_html"
 									class="trix-content outline-none font-sans text-gray-800 leading-relaxed"
 									data-initial-html={ bodyHTML }
-									data-autofocus-body={ strconv.FormatBool(focusField == "body") }
+									data-autofocus-body={ strconv.FormatBool(focusField == "body" && (bodyMode == "html" || bodyMode == "")) }
 								></trix-editor>
 							</div>
 
-							<!-- Plain Text Fallback -->
-							<div x-show="!isHTML">
+							<!-- Plain Text Editor -->
+							<div x-show="mode === 'plain'" x-cloak>
 								<textarea
 									id="body"
 									name="body"
 									rows="12"
-									:required="!isHTML"
-									:disabled="isHTML"
+									:required="mode === 'plain'"
+									:disabled="mode !== 'plain'"
 									placeholder="Write your message here..."
-									class="block w-full bg-gray-50 border-0 border-b-2 border-transparent focus:border-purple-500 focus:bg-white focus:ring-0 rounded-t-lg px-4 py-4 text-gray-900 transition-all resize-none font-sans leading-relaxed"
-								>{ body }</textarea>
+									class="block w-full bg-gray-50 border-0 border-b-2 border-transparent focus:border-purple-500 focus:bg-white focus:ring-0 rounded-t-lg px-4 py-4 text-gray-900 transition-all resize-y font-sans leading-relaxed"
+								>{ initialPlain }</textarea>
+							</div>
+
+							<!-- Markdown Editor -->
+							<div x-show="mode === 'markdown'" x-cloak class="border border-purple-100 focus-within:border-purple-500 transition-all rounded-xl bg-white overflow-hidden shadow-sm">
+								<div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-gray-50/80 border-b border-purple-100">
+									<div class="flex items-center gap-1 bg-gray-200/70 rounded-lg p-0.5">
+										<button
+											type="button"
+											@click="mdTab = 'write'; $nextTick(() => document.getElementById('body_markdown')?.focus())"
+											class="px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer"
+											:class="mdTab === 'write' ? 'bg-white text-purple-700 shadow-xs' : 'text-gray-500 hover:text-gray-700'"
+										>
+											Write
+										</button>
+										<button
+											type="button"
+											@click="showMarkdownPreview()"
+											class="px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer"
+											:class="mdTab === 'preview' ? 'bg-white text-purple-700 shadow-xs' : 'text-gray-500 hover:text-gray-700'"
+										>
+											Preview
+										</button>
+									</div>
+
+									<div x-show="mdTab === 'write'" class="flex flex-wrap items-center gap-0.5 text-gray-600">
+										<button type="button" @click="mdWrap('**', '**', 'bold text')" class="px-2 py-1 text-xs font-bold rounded hover:bg-purple-100 hover:text-purple-700 transition-colors cursor-pointer" title="Bold (Ctrl+B)">B</button>
+										<button type="button" @click="mdWrap('*', '*', 'italic text')" class="px-2 py-1 text-xs italic font-serif rounded hover:bg-purple-100 hover:text-purple-700 transition-colors cursor-pointer" title="Italic (Ctrl+I)">I</button>
+										<button type="button" @click="mdWrap('~~', '~~', 'strikethrough')" class="px-2 py-1 text-xs line-through rounded hover:bg-purple-100 hover:text-purple-700 transition-colors cursor-pointer" title="Strikethrough">S</button>
+										<span class="w-px h-4 bg-gray-200 mx-1"></span>
+										<button type="button" @click="mdPrefixLine('## ', 'Heading')" class="px-2 py-1 text-xs font-bold rounded hover:bg-purple-100 hover:text-purple-700 transition-colors cursor-pointer" title="Heading">H</button>
+										<button type="button" @click="mdPrefixLine('> ', 'Quote')" class="inline-flex items-center justify-center px-2 py-1 rounded hover:bg-purple-100 hover:text-purple-700 transition-colors cursor-pointer" title="Blockquote" aria-label="Blockquote">
+											<svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+												<path d="M9.983 3v7.391c0 5.704-3.731 9.57-8.983 10.609l-.995-2.151c2.432-.917 3.995-3.638 3.995-5.849h-4v-10h9.983zm14.017 0v7.391c0 5.704-3.748 9.571-9 10.609l-.996-2.151c2.433-.917 3.996-3.638 3.996-5.849h-3.983v-10h9.983z"/>
+											</svg>
+										</button>
+										<button type="button" @click="mdPrefixLine('- ', 'List item')" class="px-2 py-1 text-xs rounded hover:bg-purple-100 hover:text-purple-700 transition-colors cursor-pointer" title="Bulleted list">• List</button>
+										<button type="button" @click="mdPrefixLine('1. ', 'List item')" class="px-2 py-1 text-xs rounded hover:bg-purple-100 hover:text-purple-700 transition-colors cursor-pointer" title="Numbered list">1. List</button>
+										<button type="button" @click="mdPrefixLine('- [ ] ', 'Action item')" class="inline-flex items-center gap-1 px-2 py-1 text-xs rounded hover:bg-purple-100 hover:text-purple-700 transition-colors cursor-pointer" title="Checklist">
+											<svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+												<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+											</svg>
+											<span>Tasks</span>
+										</button>
+										<span class="w-px h-4 bg-gray-200 mx-1"></span>
+										<button type="button" @click="mdInsertLink()" class="inline-flex items-center gap-1 px-2 py-1 text-xs rounded hover:bg-purple-100 hover:text-purple-700 transition-colors cursor-pointer" title="Insert link (Ctrl+K)">
+											<svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+												<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/>
+											</svg>
+											<span>Link</span>
+										</button>
+										<button type="button" @click="mdInsertDivider()" class="px-2 py-1 text-xs rounded hover:bg-purple-100 hover:text-purple-700 transition-colors cursor-pointer" title="Insert horizontal divider">Divider</button>
+									</div>
+								</div>
+
+								<div x-show="mdTab === 'write'">
+									<textarea
+										id="body_markdown"
+										name="body_markdown"
+										rows="12"
+										:required="mode === 'markdown'"
+										:disabled="mode !== 'markdown'"
+										@keydown="mdKeydown($event)"
+										placeholder="Write your message... (**bold**, *italic*, > quotes, - lists, [links](https://...))"
+										class="block w-full bg-white border-0 focus:ring-0 px-5 py-4 text-sm text-gray-900 font-sans leading-relaxed resize-y outline-none min-h-[300px]"
+									>{ initialMarkdown }</textarea>
+								</div>
+
+								<div x-show="mdTab === 'preview'" x-cloak class="min-h-[300px] px-6 py-5 bg-white overflow-x-auto">
+									<div x-show="mdPreviewLoading" class="text-xs text-gray-400 italic">Rendering preview...</div>
+									<div x-show="!mdPreviewLoading" x-html="mdPreviewHTML"></div>
+								</div>
 							</div>
 						</div>
 
@@ -249,17 +346,17 @@ templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, i
 											<p class="mb-2 text-sm text-gray-500"><span class="font-bold text-purple-600">Click to upload</span> or drag and drop</p>
 											<p class="text-xs text-gray-400">Any file up to 50MB</p>
 										</div>
-										<input 
-											type="file" 
-											name="attachments" 
+										<input
+											type="file"
+											name="attachments"
 											x-ref="fileInput"
-											class="hidden" 
-											multiple 
+											class="hidden"
+											multiple
 											@change="handleFiles($event.target.files)"
 										/>
 									</label>
 								</div>
-								
+
 								<template x-if="attachments.length > 0">
 									<div class="flex flex-wrap gap-2">
 										<template x-for="(file, index) in attachments" :key="file.name + file.lastModified">
@@ -269,8 +366,8 @@ templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, i
 												</svg>
 												<span x-text="file.name"></span>
 												<span class="ml-2 text-[10px] text-purple-400 uppercase" x-text="(file.size / 1024).toFixed(1) + ' KB'"></span>
-												
-												<button 
+
+												<button
 													type="button"
 													@click="removeFile(index)"
 													class="ml-3 text-purple-300 hover:text-red-500 transition-colors cursor-pointer"

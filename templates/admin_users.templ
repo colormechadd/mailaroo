@@ -119,7 +119,10 @@ templ AdminUserList(users []models.User, mailboxes []models.Mailbox, domains []s
 	<div class="p-8 w-full max-w-4xl mx-auto">
 		<div x-data="{ open: false, mode: 'new', username: '' }">
 			<div class="flex items-center justify-between mb-6">
-				<h1 class="text-2xl font-bold text-gray-900">Users</h1>
+				<div class="flex items-center gap-3">
+					<h1 class="text-2xl font-bold text-gray-900">Users</h1>
+					@HelpLink("/docs/admin/users", "Help")
+				</div>
 				<button
 					type="button"
 					@click="open = !open"
@@ -213,6 +216,7 @@ templ AdminUserDetail(u models.User, mailboxes []models.Mailbox, allMailboxes []
 				if u.IsAdmin {
 					@roleBadge(u.IsAdmin)
 				}
+				@HelpLink("/docs/admin/users", "Help")
 			</div>
 			<div class="flex items-center gap-2">
 				<form hx-post={ "/admin/users/" + u.ID.String() + "/toggle-active" } hx-target="#main-content" hx-swap="innerHTML" hx-push-url={ "/admin/users/" + u.ID.String() }>
@@ -242,7 +246,10 @@ templ AdminUserDetail(u models.User, mailboxes []models.Mailbox, allMailboxes []
 
 		<!-- Recovery Email -->
 		<div class="bg-white rounded-xl border border-purple-100 shadow-sm p-6">
-			<h2 class="text-sm font-bold text-gray-700 uppercase tracking-widest mb-4">Recovery Email</h2>
+			<div class="flex items-center justify-between mb-4">
+				<h2 class="text-sm font-bold text-gray-700 uppercase tracking-widest">Recovery Email</h2>
+				@HelpIconLink("/docs/admin/users#recovery-email", "Recovery email documentation")
+			</div>
 			<p class="text-xs text-gray-400 mb-3">Used to receive password reset links.</p>
 			<form hx-post={ "/admin/users/" + u.ID.String() + "/recovery-email" } hx-target="#main-content" hx-swap="innerHTML" hx-push-url={ "/admin/users/" + u.ID.String() } class="flex gap-3 items-center">
 				@csrfInput(csrfToken)
@@ -260,7 +267,10 @@ templ AdminUserDetail(u models.User, mailboxes []models.Mailbox, allMailboxes []
 		<!-- Mailboxes -->
 		<div x-data="{ open: false, mode: 'new' }" class="bg-white rounded-xl border border-purple-100 shadow-sm overflow-hidden">
 			<div class="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
-				<h2 class="text-sm font-bold text-gray-700 uppercase tracking-widest">Mailboxes</h2>
+				<div class="flex items-center gap-1.5">
+					<h2 class="text-sm font-bold text-gray-700 uppercase tracking-widest">Mailboxes</h2>
+					@HelpIconLink("/docs/admin/mailboxes", "Mailboxes documentation")
+				</div>
 				<button
 					type="button"
 					@click="open = !open"
@@ -305,7 +315,10 @@ templ AdminUserDetail(u models.User, mailboxes []models.Mailbox, allMailboxes []
 		<!-- Sending Addresses -->
 		<div x-data="{ open: false }" class="bg-white rounded-xl border border-purple-100 shadow-sm overflow-hidden">
 			<div class="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
-				<h2 class="text-sm font-bold text-gray-700 uppercase tracking-widest">Sending Addresses</h2>
+				<div class="flex items-center gap-1.5">
+					<h2 class="text-sm font-bold text-gray-700 uppercase tracking-widest">Sending Addresses</h2>
+					@HelpIconLink("/docs/admin/sending-addresses", "Sending addresses documentation")
+				</div>
 				<button
 					type="button"
 					@click="open = !open"

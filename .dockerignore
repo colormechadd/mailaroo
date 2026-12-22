@@ -9,4 +9,5 @@ node_modules
 .envrc
 **/*_templ.go
 static/css/output.css
+internal/docs/embedded/docs_index.json
 

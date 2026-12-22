@@ -1,5 +1,8 @@
 package mailaroo
 
+// Compile Markdown documentation and build the search index
+//go:generate go run ./cmd/docsgen -src ./docs -out ./internal/docs/embedded/docs_index.json
+
 // Generate Templ components
 //go:generate templ generate
 

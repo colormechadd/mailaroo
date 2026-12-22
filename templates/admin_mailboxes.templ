@@ -37,7 +37,10 @@ templ AdminMailboxList(mailboxes []models.Mailbox, csrfToken string) {
 	<div class="p-8 w-full max-w-4xl mx-auto">
 		<div x-data="{ open: false }">
 			<div class="flex items-center justify-between mb-6">
-				<h1 class="text-2xl font-bold text-gray-900">Mailboxes</h1>
+				<div class="flex items-center gap-3">
+					<h1 class="text-2xl font-bold text-gray-900">Mailboxes</h1>
+					@HelpLink("/docs/admin/mailboxes", "Help")
+				</div>
 				<button
 					type="button"
 					@click="open = !open"
@@ -81,9 +84,12 @@ templ AdminMailboxDetail(mb models.Mailbox, users []models.User, allUsers []mode
 		memberIDs[u.ID.String()] = true
 	} }}
 	<div class="p-8 w-full max-w-4xl mx-auto space-y-8">
-		<div class="flex items-center gap-3">
-			@adminBackLink(from)
-			<h1 class="text-2xl font-bold text-gray-900">{ mb.Name }</h1>
+		<div class="flex items-center justify-between gap-3">
+			<div class="flex items-center gap-3">
+				@adminBackLink(from)
+				<h1 class="text-2xl font-bold text-gray-900">{ mb.Name }</h1>
+			</div>
+			@HelpLink("/docs/admin/mailboxes", "Mailboxes guide")
 		</div>
 
 		<!-- Users -->
@@ -137,9 +143,12 @@ templ AdminMailboxDetail(mb models.Mailbox, users []models.User, allUsers []mode
 		<!-- Address Mappings -->
 		<div class="bg-white rounded-xl border border-purple-100 shadow-sm">
 			<div class="px-6 py-4 border-b border-gray-100">
-				<div class="flex items-center gap-1.5">
-					<h2 class="text-sm font-bold text-gray-700 uppercase tracking-widest">Address Mappings</h2>
-					@regexHelpPopover()
+				<div class="flex items-center justify-between gap-2">
+					<div class="flex items-center gap-1.5">
+						<h2 class="text-sm font-bold text-gray-700 uppercase tracking-widest">Address Mappings</h2>
+						@regexHelpPopover()
+					</div>
+					@HelpLink("/docs/admin/address-mappings", "Routing & regex guide")
 				</div>
 				<p class="text-xs text-gray-400 mt-1">Regex patterns that route incoming email to this mailbox (higher priority matches first)</p>
 			</div>
@@ -239,8 +248,9 @@ templ AdminMailboxDetail(mb models.Mailbox, users []models.User, allUsers []mode
 
 		<!-- Sending Addresses -->
 		<div class="bg-white rounded-xl border border-purple-100 shadow-sm overflow-hidden">
-			<div class="px-6 py-4 border-b border-gray-100">
+			<div class="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
 				<h2 class="text-sm font-bold text-gray-700 uppercase tracking-widest">Sending Addresses</h2>
+				@HelpIconLink("/docs/admin/sending-addresses", "Sending addresses documentation")
 			</div>
 			@sendingAddressTable(sendingAddrs, false, "/admin/mailboxes/"+mb.ID.String(), csrfToken)
 		</div>

@@ -47,6 +47,7 @@ templ AdminDomainList(keys []models.DKIMKey, csrfToken string) {
 	<div class="p-8 w-full max-w-4xl mx-auto">
 		<div class="flex items-center justify-between mb-6">
 			<h1 class="text-2xl font-bold text-gray-900">Domains</h1>
+			@HelpLink("/docs/admin/domains-dns", "Domains & DKIM guide")
 		</div>
 		<div id="domain-setup-area" class="mb-6">
 			<div class="bg-white rounded-xl border border-purple-100 shadow-sm p-6">
@@ -77,9 +78,12 @@ templ AdminDomainList(keys []models.DKIMKey, csrfToken string) {
 
 templ AdminDomainDNS(domain string, selector string, mxRecord string, spfRecord string, dkimRecord string, csrfToken string, results *[3]DNSCheckResult) {
 	<div class="p-8 w-full max-w-4xl mx-auto space-y-6">
-		<div class="flex items-center gap-3">
-			@adminBackLink("/admin/domains")
-			<h1 class="text-2xl font-bold text-gray-900">DNS Setup for <span class="text-purple-700">{ domain }</span></h1>
+		<div class="flex items-center justify-between gap-3">
+			<div class="flex items-center gap-3">
+				@adminBackLink("/admin/domains")
+				<h1 class="text-2xl font-bold text-gray-900">DNS Setup for <span class="text-purple-700">{ domain }</span></h1>
+			</div>
+			@HelpLink("/docs/admin/domains-dns#dns-records", "DNS setup guide")
 		</div>
 		<p class="text-sm text-gray-500">Add these three DNS records to your domain registrar to enable email delivery.</p>
 		<div class="space-y-4">

@@ -36,6 +36,7 @@ func (s *Server) handleCompose(w http.ResponseWriter, r *http.Request) {
 	title := "New Message"
 	body := ""
 	bodyHTML := ""
+	bodyMode := ""
 	draftID := ""
 
 	// Pre-fill To from query param (e.g. from contacts page)
@@ -58,6 +59,14 @@ func (s *Server) handleCompose(w http.ResponseWriter, r *http.Request) {
 				subject = draft.Subject
 				body = draft.Body
 				bodyHTML = draft.BodyHTML
+				if body != "" && bodyHTML != "" {
+					bodyMode = "markdown"
+					bodyHTML = ""
+				} else if bodyHTML != "" {
+					bodyMode = "html"
+				} else if body != "" {
+					bodyMode = "plain"
+				}
 				if draft.InReplyTo != nil {
 					inReplyTo = *draft.InReplyTo
 				}
@@ -170,8 +179,32 @@ func (s *Server) handleCompose(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if bodyMode == "" {
+		if bodyHTML != "" {
+			bodyMode = "html"
+		} else if body != "" {
+			bodyMode = "plain"
+		}
+	}
+
 	mailboxes, _ := s.DB.GetMailboxesByUserID(r.Context(), user.ID)
-	s.render(w, r, user, mailboxes, defaultMailboxID(mailboxes), "compose", templates.Compose(addresses, fromID, to, cc, bcc, subject, inReplyTo, references, draftID, title, body, bodyHTML), "Compose")
+	s.render(w, r, user, mailboxes, defaultMailboxID(mailboxes), "compose", templates.Compose(addresses, fromID, to, cc, bcc, subject, inReplyTo, references, draftID, title, body, bodyHTML, bodyMode), "Compose")
+}
+
+func (s *Server) handleMarkdownPreview(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Bad request", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	md := r.FormValue("markdown")
+	rendered := mail.RenderMarkdownToHTML(md)
+	if rendered == "" {
+		fmt.Fprint(w, `<p class="text-sm text-gray-400 italic">Nothing to preview yet. Write some Markdown to see how your email will look.</p>`)
+		return
+	}
+	fmt.Fprint(w, rendered)
 }
 
 func (s *Server) handleEmailSend(w http.ResponseWriter, r *http.Request) {
@@ -189,8 +222,16 @@ func (s *Server) handleEmailSend(w http.ResponseWriter, r *http.Request) {
 	ccRaw := r.FormValue("cc")
 	bccRaw := r.FormValue("bcc")
 	subject := r.FormValue("subject")
+	bodyMode := r.FormValue("body_mode")
 	body := r.FormValue("body")
 	bodyHTML := r.FormValue("body_html")
+	if bodyMode == "markdown" {
+		md := r.FormValue("body_markdown")
+		body = md
+		bodyHTML = mail.RenderMarkdownToHTML(md)
+	} else if bodyMode == "plain" {
+		bodyHTML = ""
+	}
 	inReplyTo := r.FormValue("in_reply_to")
 	references := r.FormValue("references")
 
@@ -350,6 +391,17 @@ func (s *Server) handleDraftSave(w http.ResponseWriter, r *http.Request) {
 		references = &v
 	}
 
+	bodyMode := r.FormValue("body_mode")
+	draftBody := r.FormValue("body")
+	draftBodyHTML := r.FormValue("body_html")
+	if bodyMode == "markdown" {
+		md := r.FormValue("body_markdown")
+		draftBody = md
+		draftBodyHTML = mail.RenderMarkdownToHTML(md)
+	} else if bodyMode == "plain" {
+		draftBodyHTML = ""
+	}
+
 	draftIDRaw := r.FormValue("draft_id")
 	if draftIDRaw != "" {
 		draftID, err := uuid.Parse(draftIDRaw)
@@ -362,8 +414,8 @@ func (s *Server) handleDraftSave(w http.ResponseWriter, r *http.Request) {
 				CcAddress:        r.FormValue("cc"),
 				BccAddress:       r.FormValue("bcc"),
 				Subject:          r.FormValue("subject"),
-				Body:             r.FormValue("body"),
-				BodyHTML:         r.FormValue("body_html"),
+				Body:             draftBody,
+				BodyHTML:         draftBodyHTML,
 				InReplyTo:        inReplyTo,
 				References:       references,
 			}
@@ -385,8 +437,8 @@ func (s *Server) handleDraftSave(w http.ResponseWriter, r *http.Request) {
 		CcAddress:        r.FormValue("cc"),
 		BccAddress:       r.FormValue("bcc"),
 		Subject:          r.FormValue("subject"),
-		Body:             r.FormValue("body"),
-		BodyHTML:         r.FormValue("body_html"),
+		Body:             draftBody,
+		BodyHTML:         draftBodyHTML,
 		InReplyTo:        inReplyTo,
 		References:       references,
 	}

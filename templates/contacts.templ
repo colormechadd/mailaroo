@@ -21,17 +21,20 @@ templ ContactsPage(mailboxID uuid.UUID, mbName string, contacts []models.Contact
 						<p class="text-xs text-gray-400 mt-0.5">{ mbName }</p>
 					}
 				</div>
-				<button
-					class="flex items-center px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold shadow shadow-purple-200 transition-all cursor-pointer"
-					hx-get={ base + "?new=1" }
-					hx-target="#main-content"
-					hx-push-url="true"
-				>
-					<svg class="w-3.5 h-3.5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4"/>
-					</svg>
-					New
-				</button>
+				<div class="flex items-center gap-1.5">
+					@HelpIconLink("/docs/user/compose-and-contacts#contacts", "Contacts documentation")
+					<button
+						class="flex items-center px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold shadow shadow-purple-200 transition-all cursor-pointer"
+						hx-get={ base + "?new=1" }
+						hx-target="#main-content"
+						hx-push-url="true"
+					>
+						<svg class="w-3.5 h-3.5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4"/>
+						</svg>
+						New
+					</button>
+				</div>
 			</div>
 
 			<!-- Search -->

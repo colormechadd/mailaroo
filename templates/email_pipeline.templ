@@ -24,11 +24,14 @@ templ EmailPipeline(email *models.Email, steps []models.IngestionStep) {
 					}
 				</div>
 			</div>
-			<button class="text-gray-400 hover:text-gray-600 transition-colors cursor-pointer p-2 hover:bg-gray-100 rounded-full shrink-0" hx-get={ "/email/" + email.ID.String() } hx-target="#main-content" hx-push-url="true" title="Close">
-				<svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-				</svg>
-			</button>
+			<div class="flex items-center gap-2 shrink-0">
+				@HelpLink("/docs/user/validation-pipeline", "Pipeline guide")
+				<button class="text-gray-400 hover:text-gray-600 transition-colors cursor-pointer p-2 hover:bg-gray-100 rounded-full shrink-0" hx-get={ "/email/" + email.ID.String() } hx-target="#main-content" hx-push-url="true" title="Close">
+					<svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+					</svg>
+				</button>
+			</div>
 		</header>
 
 		<div class="flex-1 overflow-y-auto p-6 sm:p-8 bg-gray-50/40">

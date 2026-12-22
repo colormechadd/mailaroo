@@ -10,7 +10,7 @@ test: generate
 	go test ./...
 
 clean:
-	rm -f mailaroo static/css/output.css
+	rm -f mailaroo static/css/output.css internal/docs/embedded/docs_index.json
 	find . -name "*_templ.go" -delete
 
 generate:

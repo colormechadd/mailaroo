@@ -62,7 +62,10 @@ templ AdminSendingAddressList(addrs []models.SendingAddressWithUser, users []mod
 	<div class="p-8 w-full max-w-4xl mx-auto">
 		<div x-data="{ open: false }">
 			<div class="flex items-center justify-between mb-6">
-				<h1 class="text-2xl font-bold text-gray-900">Sending Addresses</h1>
+				<div class="flex items-center gap-3">
+					<h1 class="text-2xl font-bold text-gray-900">Sending Addresses</h1>
+					@HelpLink("/docs/admin/sending-addresses", "Help")
+				</div>
 				<button
 					type="button"
 					@click="open = !open"

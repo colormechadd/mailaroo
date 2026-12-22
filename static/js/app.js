@@ -307,6 +307,322 @@
 		}
 	});
 
+	// --- Compose Alpine component (Plain Text / Rich Text / Markdown) ---
+	window.mailarooCompose = function (cfg) {
+		const validModes = ['plain', 'html', 'markdown'];
+		let initialMode = cfg.initialMode;
+		if (!validModes.includes(initialMode)) {
+			try {
+				const saved = localStorage.getItem('mailaroo_compose_mode');
+				initialMode = validModes.includes(saved) ? saved : 'html';
+			} catch (_) {
+				initialMode = 'html';
+			}
+		}
+
+		function csrfToken() {
+			const meta = document.querySelector('meta[name="csrf-token"]');
+			return meta ? meta.content : '';
+		}
+
+		async function renderMarkdownPreview(md) {
+			const body = new URLSearchParams();
+			body.set('markdown', md || '');
+			const resp = await fetch('/compose/markdown-preview', {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+					'X-CSRF-Token': csrfToken()
+				},
+				body: body.toString()
+			});
+			if (!resp.ok) {
+				throw new Error('Preview request failed');
+			}
+			return await resp.text();
+		}
+
+		return {
+			sending: false,
+			dragging: false,
+			draftTimer: null,
+			attachments: [],
+			mode: initialMode,
+			mdTab: 'write',
+			mdPreviewHTML: '',
+			mdPreviewLoading: false,
+			showCc: !!cfg.showCc,
+			showBcc: !!cfg.showBcc,
+			focusField: cfg.focusField || 'to',
+
+			init() {
+				this.$nextTick(() => {
+					if (this.focusField === 'to') {
+						document.getElementById('to')?.focus();
+					} else if (this.focusField === 'subject') {
+						document.getElementById('subject')?.focus();
+					} else if (this.mode === 'plain') {
+						document.getElementById('body')?.focus();
+					} else if (this.mode === 'markdown') {
+						document.getElementById('body_markdown')?.focus();
+					}
+				});
+			},
+
+			async setMode(nextMode) {
+				if (this.mode === nextMode || !validModes.includes(nextMode)) return;
+				const prevMode = this.mode;
+				const plainEl = document.getElementById('body');
+				const mdEl = document.getElementById('body_markdown');
+				const trix = document.querySelector('trix-editor');
+
+				let currentText = '';
+				if (prevMode === 'plain' && plainEl) {
+					currentText = plainEl.value;
+				} else if (prevMode === 'markdown' && mdEl) {
+					currentText = mdEl.value;
+				} else if (prevMode === 'html' && trix?.editor) {
+					currentText = (trix.editor.getDocument()?.toString() || '').replace(/\n$/, '');
+				}
+
+				if (nextMode === 'plain' && plainEl) {
+					if (currentText.trim() !== '') plainEl.value = currentText;
+				} else if (nextMode === 'markdown' && mdEl) {
+					if (currentText.trim() !== '') mdEl.value = currentText;
+					this.mdTab = 'write';
+				} else if (nextMode === 'html' && trix?.editor) {
+					if (currentText.trim() !== '') {
+						if (prevMode === 'markdown') {
+							try {
+								const html = await renderMarkdownPreview(currentText);
+								trix.editor.loadHTML(html);
+							} catch (_) {
+								const escaped = currentText.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
+								trix.editor.loadHTML(escaped);
+							}
+						} else {
+							const escaped = currentText.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
+							trix.editor.loadHTML(escaped);
+						}
+					}
+				}
+
+				this.mode = nextMode;
+				try {
+					localStorage.setItem('mailaroo_compose_mode', nextMode);
+				} catch (_) {}
+
+				this.$nextTick(() => {
+					if (nextMode === 'plain') plainEl?.focus();
+					else if (nextMode === 'markdown') mdEl?.focus();
+					else if (nextMode === 'html') trix?.focus();
+				});
+			},
+
+			async showMarkdownPreview() {
+				this.mdTab = 'preview';
+				const mdEl = document.getElementById('body_markdown');
+				const md = mdEl ? mdEl.value : '';
+				this.mdPreviewLoading = true;
+				try {
+					this.mdPreviewHTML = await renderMarkdownPreview(md);
+				} catch (_) {
+					this.mdPreviewHTML = '<p class="text-sm text-red-500">Could not render preview. Please try again.</p>';
+				} finally {
+					this.mdPreviewLoading = false;
+				}
+			},
+
+			mdWrap(before, after, placeholder) {
+				const ta = document.getElementById('body_markdown');
+				if (!ta) return;
+				this.mdTab = 'write';
+				const start = ta.selectionStart ?? ta.value.length;
+				const end = ta.selectionEnd ?? ta.value.length;
+				const selected = ta.value.slice(start, end) || placeholder;
+				const replacement = before + selected + after;
+				ta.setRangeText(replacement, start, end, 'select');
+				ta.selectionStart = start + before.length;
+				ta.selectionEnd = start + before.length + selected.length;
+				ta.focus();
+				ta.dispatchEvent(new Event('input', { bubbles: true }));
+			},
+
+			mdPrefixLine(prefix, placeholder) {
+				const ta = document.getElementById('body_markdown');
+				if (!ta) return;
+				this.mdTab = 'write';
+				const start = ta.selectionStart ?? ta.value.length;
+				const end = ta.selectionEnd ?? ta.value.length;
+				const selected = ta.value.slice(start, end);
+				if (selected) {
+					const lines = selected.split('\n').map(l => prefix + l).join('\n');
+					ta.setRangeText(lines, start, end, 'end');
+				} else {
+					const needsNewline = start > 0 && ta.value[start - 1] !== '\n';
+					const ins = (needsNewline ? '\n' : '') + prefix + placeholder;
+					ta.setRangeText(ins, start, end, 'select');
+					const textStart = start + (needsNewline ? 1 : 0) + prefix.length;
+					ta.selectionStart = textStart;
+					ta.selectionEnd = textStart + placeholder.length;
+				}
+				ta.focus();
+				ta.dispatchEvent(new Event('input', { bubbles: true }));
+			},
+
+			mdInsertLink() {
+				const ta = document.getElementById('body_markdown');
+				if (!ta) return;
+				this.mdTab = 'write';
+				const start = ta.selectionStart ?? ta.value.length;
+				const end = ta.selectionEnd ?? ta.value.length;
+				const selected = ta.value.slice(start, end) || 'link text';
+				const urlPlaceholder = 'https://';
+				const replacement = '[' + selected + '](' + urlPlaceholder + ')';
+				ta.setRangeText(replacement, start, end, 'select');
+				const urlStart = start + selected.length + 3;
+				ta.selectionStart = urlStart;
+				ta.selectionEnd = urlStart + urlPlaceholder.length;
+				ta.focus();
+				ta.dispatchEvent(new Event('input', { bubbles: true }));
+			},
+
+			mdInsertDivider() {
+				const ta = document.getElementById('body_markdown');
+				if (!ta) return;
+				this.mdTab = 'write';
+				const start = ta.selectionStart ?? ta.value.length;
+				const end = ta.selectionEnd ?? ta.value.length;
+				const prefix = start === 0 ? '' : (ta.value[start - 1] === '\n' ? '\n' : '\n\n');
+				const insertion = prefix + '---\n\n';
+				ta.setRangeText(insertion, start, end, 'end');
+				ta.focus();
+				ta.dispatchEvent(new Event('input', { bubbles: true }));
+			},
+
+			mdKeydown(evt) {
+				if (evt.metaKey || evt.ctrlKey) {
+					const k = evt.key.toLowerCase();
+					if (k === 'b') {
+						evt.preventDefault();
+						this.mdWrap('**', '**', 'bold text');
+					} else if (k === 'i') {
+						evt.preventDefault();
+						this.mdWrap('*', '*', 'italic text');
+					} else if (k === 'k') {
+						evt.preventDefault();
+						this.mdInsertLink();
+					}
+					return;
+				}
+
+				if (evt.key === 'Enter' && !evt.shiftKey && !evt.altKey) {
+					const ta = evt.target;
+					if (!ta || typeof ta.selectionStart !== 'number') return;
+					const start = ta.selectionStart;
+					const end = ta.selectionEnd;
+					const lineStart = ta.value.lastIndexOf('\n', start - 1) + 1;
+					const lineEndIdx = ta.value.indexOf('\n', end);
+					const lineEnd = lineEndIdx === -1 ? ta.value.length : lineEndIdx;
+					const beforeCursor = ta.value.slice(lineStart, start);
+					const afterCursor = ta.value.slice(end, lineEnd);
+
+					// Continue blockquotes on Enter (pressing Enter on an empty quote line exits the quote)
+					const quoteMatch = beforeCursor.match(/^(\s*(?:>\s*)+)(.*)$/);
+					if (quoteMatch) {
+						evt.preventDefault();
+						const rawPrefix = quoteMatch[1];
+						const contentBefore = quoteMatch[2];
+						if (contentBefore.trim() === '' && afterCursor.trim() === '') {
+							ta.setRangeText('', lineStart, lineEnd, 'end');
+						} else {
+							const nextPrefix = rawPrefix.endsWith(' ') ? rawPrefix : rawPrefix + ' ';
+							ta.setRangeText('\n' + nextPrefix, start, end, 'end');
+						}
+						ta.dispatchEvent(new Event('input', { bubbles: true }));
+						return;
+					}
+
+					// Continue checklists (- [ ] / - [x]) on Enter
+					const taskMatch = beforeCursor.match(/^(\s*[-*+]\s+)\[[ xX]\]\s+(.*)$/);
+					if (taskMatch) {
+						evt.preventDefault();
+						if (taskMatch[2].trim() === '' && afterCursor.trim() === '') {
+							ta.setRangeText('', lineStart, lineEnd, 'end');
+						} else {
+							ta.setRangeText('\n' + taskMatch[1] + '[ ] ', start, end, 'end');
+						}
+						ta.dispatchEvent(new Event('input', { bubbles: true }));
+						return;
+					}
+
+					// Continue bulleted lists on Enter
+					const bulletMatch = beforeCursor.match(/^(\s*[-*+]\s+)(.*)$/);
+					if (bulletMatch) {
+						evt.preventDefault();
+						if (bulletMatch[2].trim() === '' && afterCursor.trim() === '') {
+							ta.setRangeText('', lineStart, lineEnd, 'end');
+						} else {
+							ta.setRangeText('\n' + bulletMatch[1], start, end, 'end');
+						}
+						ta.dispatchEvent(new Event('input', { bubbles: true }));
+						return;
+					}
+
+					// Continue numbered lists on Enter
+					const numMatch = beforeCursor.match(/^(\s*)(\d+)\.(\s+)(.*)$/);
+					if (numMatch) {
+						evt.preventDefault();
+						if (numMatch[4].trim() === '' && afterCursor.trim() === '') {
+							ta.setRangeText('', lineStart, lineEnd, 'end');
+						} else {
+							const nextNum = parseInt(numMatch[2], 10) + 1;
+							ta.setRangeText('\n' + numMatch[1] + nextNum + '.' + numMatch[3], start, end, 'end');
+						}
+						ta.dispatchEvent(new Event('input', { bubbles: true }));
+						return;
+					}
+				}
+			},
+
+			scheduleDraftSave() {
+				if (this.sending) return;
+				clearTimeout(this.draftTimer);
+				this.draftTimer = setTimeout(() => {
+					if (this.sending) return;
+					const form = document.getElementById('compose-form');
+					if (!form) return;
+					htmx.ajax('POST', '/draft', { source: form, target: '#draft-status', swap: 'innerHTML' });
+				}, 2000);
+			},
+
+			cancelDraftSave() {
+				clearTimeout(this.draftTimer);
+				this.draftTimer = null;
+			},
+
+			handleFiles(files) {
+				Array.from(files).forEach(file => {
+					if (!this.attachments.find(a => a.name === file.name && a.size === file.size)) {
+						this.attachments.push(file);
+					}
+				});
+				this.syncFiles();
+			},
+
+			removeFile(index) {
+				this.attachments.splice(index, 1);
+				this.syncFiles();
+			},
+
+			syncFiles() {
+				const dt = new DataTransfer();
+				this.attachments.forEach(file => dt.items.add(file));
+				this.$refs.fileInput.files = dt.files;
+			}
+		};
+	};
+
 	function bootAll() {
 		formatLocalTimes();
 		initCSSEditors();

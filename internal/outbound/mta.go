@@ -103,7 +103,30 @@ func (m *MTA) BuildMessage(msg Message) (rawBytes []byte, from string, recipient
 		return nil, "", nil, fmt.Errorf("failed to create mail writer: %w", err)
 	}
 
-	if msg.HTMLBody != "" {
+	if msg.TextBody != "" && msg.HTMLBody != "" {
+		iw, err := mw.CreateInline()
+		if err != nil {
+			return nil, "", nil, fmt.Errorf("failed to create inline multipart: %w", err)
+		}
+		var th mail.InlineHeader
+		th.Set("Content-Type", "text/plain; charset=utf-8")
+		tw, err := iw.CreatePart(th)
+		if err != nil {
+			return nil, "", nil, fmt.Errorf("failed to create text part: %w", err)
+		}
+		io.WriteString(tw, msg.TextBody)
+		tw.Close()
+
+		var hh mail.InlineHeader
+		hh.Set("Content-Type", "text/html; charset=utf-8")
+		hw, err := iw.CreatePart(hh)
+		if err != nil {
+			return nil, "", nil, fmt.Errorf("failed to create html part: %w", err)
+		}
+		io.WriteString(hw, msg.HTMLBody)
+		hw.Close()
+		iw.Close()
+	} else if msg.HTMLBody != "" {
 		var hh mail.InlineHeader
 		hh.Set("Content-Type", "text/html; charset=utf-8")
 		hw, err := mw.CreateSingleInline(hh)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/colormechadd/mailaroo/internal/config"
 	"github.com/colormechadd/mailaroo/internal/db"
+	"github.com/colormechadd/mailaroo/internal/docs"
 	"github.com/colormechadd/mailaroo/internal/mail"
 	"github.com/colormechadd/mailaroo/internal/outbound"
 	"github.com/colormechadd/mailaroo/internal/proxy"
@@ -41,6 +42,7 @@ type ServerConfig struct {
 	Mail        *mail.Service
 	Rspamd      *rspamd.Client
 	DKIMEncKey  []byte
+	Docs        *docs.Index
 }
 
 func NewServer(cfg ServerConfig) *Server {
@@ -156,6 +158,9 @@ func (s *Server) Routes() http.Handler {
 		r.Use(s.AuthMiddleware)
 		r.Get("/", s.handleDashboard)
 		r.Get("/events", s.handleEvents)
+		r.Get("/docs", s.handleDocsIndex)
+		r.Get("/docs/search", s.handleDocsSearch)
+		r.Get("/docs/*", s.handleDocsPage)
 		r.Get("/mailbox/{mailboxID}", s.handleMailboxView)
 		r.Get("/mailbox/{mailboxID}/more", s.handleMailboxMore)
 		r.Get("/mailbox/{mailboxID}/search", s.handleMailboxSearch)
@@ -182,6 +187,7 @@ func (s *Server) Routes() http.Handler {
 		r.Get("/attachment/{attachmentID}", s.handleAttachmentDownload)
 
 		r.Get("/compose", s.handleCompose)
+		r.Post("/compose/markdown-preview", s.handleMarkdownPreview)
 		r.Post("/send", s.handleEmailSend)
 
 		r.Get("/user-info", s.handleUserInfo)
