@@ -1,0 +1,125 @@
+package templates
+
+templ AdminConfiguration(view AdminConfigView) {
+	<div class="p-8 w-full max-w-5xl mx-auto space-y-8">
+		<div class="flex flex-wrap items-start justify-between gap-4">
+			<div>
+				<h1 class="text-2xl font-bold text-gray-900">Configuration</h1>
+				<p class="text-sm text-gray-500 mt-1">
+					Read-only view of active runtime settings and available alternatives. Configure via <code class="bg-gray-100 px-1.5 py-0.5 rounded text-xs font-mono text-gray-700">MAILAROO_*</code> environment variables, <code class="bg-gray-100 px-1.5 py-0.5 rounded text-xs font-mono text-gray-700">.env</code>, or CLI flags and restart to apply changes.
+				</p>
+			</div>
+			@HelpLink("/docs/admin/configuration", "Configuration guide")
+		</div>
+
+		<!-- Active Backends & Available Alternatives -->
+		<section class="space-y-4">
+			<div>
+				<h2 class="text-xs font-bold text-gray-400 uppercase tracking-widest">Active Engines &amp; Available Options</h2>
+			</div>
+			<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+				for _, card := range view.OptionCards {
+					<div class="bg-white rounded-xl border border-purple-100 shadow-sm p-5 flex flex-col justify-between">
+						<div>
+							<div class="flex items-start justify-between gap-3 mb-3">
+								<div>
+									<h3 class="text-sm font-bold text-gray-900">{ card.Title }</h3>
+									<code class="text-[11px] font-mono text-gray-400">{ card.EnvVar }</code>
+								</div>
+								<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-100 text-purple-800 shrink-0">
+									{ card.ActiveLabel }
+								</span>
+							</div>
+							if card.ActiveDetail != "" {
+								<div class="mb-3 px-3 py-2 rounded-lg bg-purple-50/60 border border-purple-100 text-xs font-mono text-purple-900 break-all">
+									{ card.ActiveDetail }
+								</div>
+							}
+							<div class="space-y-2">
+								for _, choice := range card.Choices {
+									<div
+										class={ "flex items-start justify-between gap-3 px-3 py-2 rounded-lg border text-xs",
+											templ.KV("bg-green-50/60 border-green-200", choice.Active),
+											templ.KV("bg-gray-50/60 border-gray-100 text-gray-500", !choice.Active) }
+									>
+										<div class="min-w-0">
+											<div class="flex items-center gap-2 flex-wrap">
+												<span class={ "font-semibold", templ.KV("text-gray-900", choice.Active), templ.KV("text-gray-600", !choice.Active) }>
+													{ choice.Label }
+												</span>
+												if choice.Value != "" {
+													<code class="px-1.5 py-0.5 rounded bg-white/80 border border-gray-200/80 font-mono text-[11px] text-gray-600">{ choice.Value }</code>
+												}
+											</div>
+											<p class={ "mt-0.5", templ.KV("text-gray-600", choice.Active), templ.KV("text-gray-400", !choice.Active) }>
+												{ choice.Description }
+											</p>
+										</div>
+										if choice.Active {
+											<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-green-100 text-green-800 shrink-0">In use</span>
+										} else {
+											<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-gray-100 text-gray-400 shrink-0">Available</span>
+										}
+									</div>
+								}
+							</div>
+						</div>
+					</div>
+				}
+			</div>
+		</section>
+
+		<!-- Full Configuration Reference by Subsystem -->
+		<section class="space-y-6">
+			<div>
+				<h2 class="text-xs font-bold text-gray-400 uppercase tracking-widest">All Runtime Settings</h2>
+			</div>
+			for _, sec := range view.Sections {
+				<div class="bg-white rounded-xl border border-purple-100 shadow-sm overflow-hidden">
+					<div class="px-6 py-4 border-b border-gray-100 bg-gray-50/50">
+						<h3 class="text-sm font-bold text-gray-900">{ sec.Title }</h3>
+						if sec.Description != "" {
+							<p class="text-xs text-gray-400 mt-0.5">{ sec.Description }</p>
+						}
+					</div>
+					<div class="overflow-x-auto">
+						<table class="w-full text-sm">
+							<thead>
+								<tr class="border-b border-gray-100 bg-gray-50/30">
+									<th class="text-left px-6 py-2.5 text-xs font-bold text-gray-400 uppercase tracking-widest">Setting</th>
+									<th class="text-left px-6 py-2.5 text-xs font-bold text-gray-400 uppercase tracking-widest">Current Value</th>
+									<th class="text-left px-6 py-2.5 text-xs font-bold text-gray-400 uppercase tracking-widest">Default &amp; Other Options</th>
+								</tr>
+							</thead>
+							<tbody class="divide-y divide-gray-50">
+								for _, row := range sec.Rows {
+									<tr>
+										<td class="px-6 py-3.5 align-top">
+											<div class="font-medium text-gray-900">{ row.Label }</div>
+											<code class="text-[11px] font-mono text-gray-400 break-all">{ row.EnvVar }</code>
+										</td>
+										<td class="px-6 py-3.5 align-top">
+											switch row.StatusTone {
+												case "active":
+													<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-800">{ row.Value }</span>
+												case "muted":
+													<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-500">{ row.Value }</span>
+												case "warn":
+													<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">{ row.Value }</span>
+												default:
+													<code class="text-xs font-mono text-gray-800 bg-gray-50 border border-gray-200/80 px-2 py-0.5 rounded break-all">{ row.Value }</code>
+											}
+										</td>
+										<td class="px-6 py-3.5 align-top text-xs text-gray-500">
+											{ row.Options }
+										</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
+				</div>
+			}
+		</section>
+	</div>
+}

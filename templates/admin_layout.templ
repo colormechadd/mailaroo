@@ -155,6 +155,9 @@ templ AdminSidebarNav(activeSection string, oob bool) {
 		@adminNavItem("/admin/domains", "Domains", activeSection == "domains") {
 			@IconShield()
 		}
+		@adminNavItem("/admin/configuration", "Configuration", activeSection == "configuration") {
+			@IconSettings()
+		}
 	</nav>
 }
 

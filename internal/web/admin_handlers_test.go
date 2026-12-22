@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/colormechadd/mailaroo/internal/config"
 	"github.com/colormechadd/mailaroo/internal/db"
 	"github.com/colormechadd/mailaroo/pkg/models"
 	"github.com/go-chi/chi/v5"
@@ -272,5 +273,103 @@ func TestHandleAdminMailboxRemoveMapping(t *testing.T) {
 
 		assert.Equal(t, http.StatusBadRequest, rr.Code)
 		assert.Empty(t, adminDB.deletedMappings)
+	})
+}
+
+func TestRedactDatabaseURL(t *testing.T) {
+	assert.Equal(t, "sqlite://./data/mailaroo.db", redactDatabaseURL("sqlite://./data/mailaroo.db"))
+	assert.Equal(t, "postgres://mailaroo:***@db:5432/mailaroo?sslmode=disable", redactDatabaseURL("postgres://mailaroo:super_secret_pw@db:5432/mailaroo?sslmode=disable"))
+	assert.Equal(t, "postgres://mailaroo@db:5432/mailaroo", redactDatabaseURL("postgres://mailaroo@db:5432/mailaroo"))
+	assert.Equal(t, "(not configured)", redactDatabaseURL(""))
+}
+
+func TestHandleAdminConfiguration(t *testing.T) {
+	adminUser := &models.User{
+		ID:       uuid.Must(uuid.NewV7()),
+		Username: "admin",
+		IsAdmin:  true,
+		IsActive: true,
+	}
+
+	t.Run("sqlite and local storage defaults", func(t *testing.T) {
+		var cfg config.Config
+		cfg.DatabaseURL = "sqlite://./data/mailaroo.db"
+		cfg.StorageType = "local"
+		cfg.LocalStorage.BasePath = "./data/emails"
+		cfg.Compression = "none"
+		cfg.WebPort = 8080
+		cfg.Web.CSRFAuthKeyFile = "./data/csrf.key"
+		cfg.SMTP.Domain = "localhost"
+		cfg.SMTP.Ports = []int{25}
+
+		s := &Server{
+			ServerConfig: ServerConfig{Config: cfg},
+			logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		}
+
+		req := httptest.NewRequest(http.MethodGet, "/admin/configuration", nil)
+		req.Header.Set("HX-Request", "true")
+		req = req.WithContext(context.WithValue(req.Context(), ctxKeyUser, adminUser))
+
+		rr := httptest.NewRecorder()
+		s.handleAdminConfiguration(rr, req)
+
+		require.Equal(t, http.StatusOK, rr.Code)
+		body := rr.Body.String()
+		assert.Contains(t, body, "SQLite (Embedded)")
+		assert.Contains(t, body, "sqlite://./data/mailaroo.db")
+		assert.Contains(t, body, "PostgreSQL 18")
+		assert.Contains(t, body, "Local Disk")
+		assert.Contains(t, body, "Amazon S3 / MinIO")
+		assert.Contains(t, body, "Google Cloud Storage")
+		assert.Contains(t, body, "Zstandard")
+		assert.Contains(t, body, "Direct MX")
+		assert.Contains(t, body, "Smarthost Relay")
+	})
+
+	t.Run("postgres s3 zstd claude redacts all secrets", func(t *testing.T) {
+		var cfg config.Config
+		cfg.DatabaseURL = "postgres://mailaroo:TOP_SECRET_DB_PASS@pg.internal:5432/mailaroo?sslmode=require"
+		cfg.StorageType = "s3"
+		cfg.S3Storage.Bucket = "my-mail-bucket"
+		cfg.S3Storage.Region = "us-west-2"
+		cfg.Compression = "zstd"
+		cfg.WebPort = 8443
+		cfg.Web.CSRFAuthKey = "SUPER_SECRET_CSRF_KEY_VALUE_1234567890"
+		cfg.DKIM.EncryptionKey = "SUPER_SECRET_DKIM_KEY_VALUE_1234567890"
+		cfg.SMTP.Relay = "smtp.relay.example:587"
+		cfg.Spam.RspamdURL = "http://user:SUPER_SECRET_RSPAMD_PASS@rspamd:11333"
+		cfg.Classifier.Type = "claude"
+		cfg.Classifier.APIKey = "sk-ant-SUPER_SECRET_API_KEY"
+
+		s := &Server{
+			ServerConfig: ServerConfig{Config: cfg},
+			logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		}
+
+		req := httptest.NewRequest(http.MethodGet, "/admin/configuration", nil)
+		req.Header.Set("HX-Request", "true")
+		req = req.WithContext(context.WithValue(req.Context(), ctxKeyUser, adminUser))
+
+		rr := httptest.NewRecorder()
+		s.handleAdminConfiguration(rr, req)
+
+		require.Equal(t, http.StatusOK, rr.Code)
+		body := rr.Body.String()
+		assert.Contains(t, body, "PostgreSQL")
+		assert.Contains(t, body, "postgres://mailaroo:***@pg.internal:5432/mailaroo?sslmode=require")
+		assert.Contains(t, body, "Amazon S3 / Compatible")
+		assert.Contains(t, body, "my-mail-bucket")
+		assert.Contains(t, body, "Zstandard (zstd)")
+		assert.Contains(t, body, "Smarthost Relay")
+		assert.Contains(t, body, "rspamd Enabled")
+		assert.Contains(t, body, "Claude (Anthropic)")
+
+		// Never leak secrets into HTML!
+		assert.NotContains(t, body, "TOP_SECRET_DB_PASS")
+		assert.NotContains(t, body, "SUPER_SECRET_CSRF_KEY_VALUE_1234567890")
+		assert.NotContains(t, body, "SUPER_SECRET_DKIM_KEY_VALUE_1234567890")
+		assert.NotContains(t, body, "SUPER_SECRET_RSPAMD_PASS")
+		assert.NotContains(t, body, "sk-ant-SUPER_SECRET_API_KEY")
 	})
 }

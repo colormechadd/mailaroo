@@ -253,6 +253,7 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/admin/domains/{domain}/dns", s.handleAdminDomainDNS)
 			r.Post("/admin/domains/{domain}/verify", s.handleAdminDomainVerify)
 			r.Post("/admin/domains/{domain}/rotate", s.handleAdminDomainRotate)
+			r.Get("/admin/configuration", s.handleAdminConfiguration)
 		})
 	})
 
