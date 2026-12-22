@@ -144,8 +144,33 @@ func TestApplyFilterRules_MatchFromAddress(t *testing.T) {
 
 	ictx := &IngestionContext{
 		TargetMailboxID: mailboxID,
+		FromAddress:     "envelope@relay.com",
+		RawMessage:      []byte("From: spam@bad.com\r\nTo: inbox@example.com\r\nSubject: Hello world\r\nContent-Type: text/plain\r\n\r\nbody text"),
+	}
+	status, _, err := ApplyFilterRules(ctx, p, ictx)
+
+	assert.NoError(t, err)
+	assert.Equal(t, StatusPass, status)
+	assert.Equal(t, models.FilterActionDelete, ictx.FilterAction)
+	mockDB.AssertExpectations(t)
+}
+
+func TestApplyFilterRules_FallbackEnvelopeFromAddress(t *testing.T) {
+	ctx := context.Background()
+	mockDB := new(MockDB)
+	p := &Pipeline{db: mockDB}
+	mailboxID := uuid.New()
+
+	rule := activeRule(models.FilterActionDelete,
+		filterCond("from", "contains", new("spam")),
+	)
+	mockDB.On("GetActiveFilterRulesForMailbox", mock.Anything, mailboxID).
+		Return([]*models.FilterRule{rule}, nil).Once()
+
+	ictx := &IngestionContext{
+		TargetMailboxID: mailboxID,
 		FromAddress:     "spam@bad.com",
-		RawMessage:      simpleRawMessage,
+		RawMessage:      []byte("To: inbox@example.com\r\nSubject: No From Header\r\nContent-Type: text/plain\r\n\r\nbody text"),
 	}
 	status, _, err := ApplyFilterRules(ctx, p, ictx)
 

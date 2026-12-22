@@ -293,7 +293,7 @@ func (s *Server) handleEmailDeleteAndBlock(w http.ResponseWriter, r *http.Reques
 	if parsed, err := netmail.ParseAddress(email.FromAddress); err == nil {
 		addr = parsed.Address
 	}
-	if err := s.DB.CreateBlockRule(r.Context(), email.MailboxID, user.ID, regexp.QuoteMeta(addr)); err != nil {
+	if err := s.DB.CreateBlockRule(r.Context(), email.MailboxID, user.ID, "^"+regexp.QuoteMeta(addr)+"$"); err != nil {
 		s.logger.Error("failed to create block rule", "mailbox_id", email.MailboxID, "error", err)
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
@@ -411,7 +411,7 @@ func (s *Server) handleEmailBlockSender(w http.ResponseWriter, r *http.Request) 
 	if parsed, err := netmail.ParseAddress(email.FromAddress); err == nil {
 		addr = parsed.Address
 	}
-	pattern := regexp.QuoteMeta(addr)
+	pattern := "^" + regexp.QuoteMeta(addr) + "$"
 	if err := s.DB.CreateBlockRule(r.Context(), email.MailboxID, user.ID, pattern); err != nil {
 		s.logger.Error("failed to create block rule", "mailbox_id", email.MailboxID, "error", err)
 		http.Error(w, "Error", http.StatusInternalServerError)
@@ -440,7 +440,7 @@ func (s *Server) handleManualBlockSender(w http.ResponseWriter, r *http.Request)
 		addr = parsed.Address
 	}
 
-	pattern := regexp.QuoteMeta(addr)
+	pattern := "^" + regexp.QuoteMeta(addr) + "$"
 	if err := s.DB.CreateBlockRule(r.Context(), mailboxID, user.ID, pattern); err != nil {
 		s.logger.Error("failed to create block rule", "mailbox_id", mailboxID, "error", err)
 		http.Error(w, "Error", http.StatusInternalServerError)

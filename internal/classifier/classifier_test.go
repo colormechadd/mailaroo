@@ -1,0 +1,149 @@
+package classifier
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+)
+
+func TestNewOpenAI_PreservesDisableThinking(t *testing.T) {
+	var receivedBody map[string]json.RawMessage
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatalf("failed to read request body: %v", err)
+		}
+		if err := json.Unmarshal(body, &receivedBody); err != nil {
+			t.Fatalf("failed to unmarshal request body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"personal"}}]}`))
+	}))
+	defer srv.Close()
+
+	c := NewOpenAI(OpenAIConfig{
+		APIKey:          "test-key",
+		Model:           "test-model",
+		URL:             srv.URL,
+		DisableThinking: true,
+	})
+
+	cat, err := c.Classify(context.Background(), ClassifyInput{
+		From:    "alice@example.com",
+		To:      "bob@example.com",
+		Subject: "Hi",
+		Body:    "Hello",
+	})
+	if err != nil {
+		t.Fatalf("Classify returned error: %v", err)
+	}
+	if cat != "personal" {
+		t.Fatalf("expected category personal, got %q", cat)
+	}
+
+	thinking, ok := receivedBody["thinking"]
+	if !ok {
+		t.Fatalf("expected thinking field in outgoing request body, got: %v", receivedBody)
+	}
+	if string(thinking) != `{"type":"disabled"}` {
+		t.Fatalf("expected thinking={\"type\":\"disabled\"}, got %s", string(thinking))
+	}
+}
+
+func TestClassifiers_ConfigureTimeout(t *testing.T) {
+	oai, ok := NewOpenAI(OpenAIConfig{APIKey: "k"}).(*openAIProvider)
+	if !ok {
+		t.Fatal("expected *openAIProvider")
+	}
+	if oai.client.Timeout != 15*time.Second {
+		t.Errorf("expected OpenAI client timeout 15s, got %v", oai.client.Timeout)
+	}
+
+	cl, ok := NewClaude(ClaudeConfig{APIKey: "k"}).(*claudeProvider)
+	if !ok {
+		t.Fatal("expected *claudeProvider")
+	}
+	if cl.client.Timeout != 15*time.Second {
+		t.Errorf("expected Claude client timeout 15s, got %v", cl.client.Timeout)
+	}
+}
+
+func TestTruncateUTF8(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		maxBytes int
+		want     string
+	}{
+		{
+			name:     "shorter than limit",
+			input:    "hello 🌍",
+			maxBytes: 20,
+			want:     "hello 🌍",
+		},
+		{
+			name:     "emoji boundary",
+			input:    "a🎉b",
+			maxBytes: 3, // splits 4-byte emoji starting at index 1
+			want:     "a",
+		},
+		{
+			name:     "exact emoji end",
+			input:    "a🎉b",
+			maxBytes: 5,
+			want:     "a🎉",
+		},
+		{
+			name:     "CJK boundary",
+			input:    "你好世界",
+			maxBytes: 5, // each rune is 3 bytes
+			want:     "你",
+		},
+		{
+			name:     "zero limit",
+			input:    "🎉",
+			maxBytes: 0,
+			want:     "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := truncateUTF8(tc.input, tc.maxBytes)
+			if !utf8.ValidString(got) {
+				t.Errorf("truncateUTF8(%q, %d) produced invalid UTF-8: %q", tc.input, tc.maxBytes, got)
+			}
+			if len(got) > tc.maxBytes {
+				t.Errorf("truncateUTF8(%q, %d) exceeded maxBytes: len=%d", tc.input, tc.maxBytes, len(got))
+			}
+			if got != tc.want {
+				t.Errorf("truncateUTF8(%q, %d) = %q, want %q", tc.input, tc.maxBytes, got, tc.want)
+			}
+		})
+	}
+
+	// Verify truncating a long multi-byte string at 4096 bytes stays valid UTF-8.
+	longEmoji := strings.Repeat("🔥", 2000)
+	got := truncateUTF8(longEmoji, 4096)
+	if !utf8.ValidString(got) {
+		t.Errorf("long emoji truncation produced invalid UTF-8")
+	}
+	if len(got) > 4096 {
+		t.Errorf("long emoji truncation exceeded 4096 bytes: len=%d", len(got))
+	}
+
+	longCJK := strings.Repeat("漢", 2000)
+	gotCJK := truncateUTF8(longCJK, 4096)
+	if !utf8.ValidString(gotCJK) {
+		t.Errorf("long CJK truncation produced invalid UTF-8")
+	}
+	if len(gotCJK) != 4095 {
+		t.Errorf("expected 4095 bytes (1365 * 3) for CJK string, got %d", len(gotCJK))
+	}
+}

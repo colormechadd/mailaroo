@@ -4,17 +4,30 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"sync"
+	"time"
 )
 
 var (
-	rblListedMin  = net.ParseIP("127.0.0.2")
-	rblListedMax  = net.ParseIP("127.0.0.11")
+	rblListedMin = net.ParseIP("127.0.0.2")
+	rblListedMax = net.ParseIP("127.0.0.11")
 
 	rblErrorRange = net.IPNet{
 		IP:   net.ParseIP("127.255.255.0"),
 		Mask: net.CIDRMask(24, 32),
 	}
 )
+
+const rblLookupTimeout = 5 * time.Second
+
+func hasRBLErrorCode(ips []net.IP) bool {
+	for _, ip := range ips {
+		if ip.To4() != nil && rblErrorRange.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
 
 func isRBLListed(ips []net.IP) bool {
 	for _, ip := range ips {
@@ -35,7 +48,7 @@ func isRBLListed(ips []net.IP) bool {
 	return false
 }
 
-// ValidateRBL checks the remote IP against configured RBL servers
+// ValidateRBL checks the remote IP against configured RBL servers concurrently.
 func ValidateRBL(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepStatus, any, error) {
 	if len(p.cfg.Spam.RBLServers) == 0 {
 		p.logger.Debug("rbl: no RBL servers configured, skipping", "ingestion_id", ictx.ID)
@@ -48,6 +61,11 @@ func ValidateRBL(ctx context.Context, p *Pipeline, ictx *IngestionContext) (Step
 		return StatusSkipped, nil, nil
 	}
 
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() {
+		p.logger.Debug("rbl: skipping non-public IP", "ingestion_id", ictx.ID, "remote_ip", ip.String())
+		return StatusSkipped, nil, nil
+	}
+
 	reversedIP := reverseIP(ip)
 	if reversedIP == "" {
 		p.logger.Debug("rbl: could not reverse IP, skipping", "ingestion_id", ictx.ID, "remote_ip", ip.String())
@@ -56,17 +74,35 @@ func ValidateRBL(ctx context.Context, p *Pipeline, ictx *IngestionContext) (Step
 
 	p.logger.Info("rbl: checking IP", "ingestion_id", ictx.ID, "remote_ip", ip.String(), "reversed_ip", reversedIP)
 
-	hits := []string{}
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		hits = []string{}
+	)
+
 	for _, server := range p.cfg.Spam.RBLServers {
-		lookup := fmt.Sprintf("%s.%s", reversedIP, server)
-		ips, err := net.LookupIP(lookup)
-		if err == nil && isRBLListed(ips) {
-			p.logger.Warn("rbl: hit", "ingestion_id", ictx.ID, "remote_ip", ip.String(), "server", server, "lookup", lookup, "resolved_to", ips)
-			hits = append(hits, server)
-		} else {
-			p.logger.Debug("rbl: not listed", "ingestion_id", ictx.ID, "remote_ip", ip.String(), "server", server, "lookup", lookup, "lookup_error", err)
-		}
+		wg.Add(1)
+		go func(srv string) {
+			defer wg.Done()
+			lookup := fmt.Sprintf("%s.%s", reversedIP, srv)
+			lookupCtx, cancel := context.WithTimeout(ctx, rblLookupTimeout)
+			defer cancel()
+
+			ips, err := net.DefaultResolver.LookupIP(lookupCtx, "ip4", lookup)
+			if err == nil && hasRBLErrorCode(ips) {
+				p.logger.Warn("rbl: server returned error/rate-limit response", "ingestion_id", ictx.ID, "remote_ip", ip.String(), "server", srv, "lookup", lookup, "resolved_to", ips)
+			}
+			if err == nil && isRBLListed(ips) {
+				p.logger.Warn("rbl: hit", "ingestion_id", ictx.ID, "remote_ip", ip.String(), "server", srv, "lookup", lookup, "resolved_to", ips)
+				mu.Lock()
+				hits = append(hits, srv)
+				mu.Unlock()
+			} else if err != nil || !hasRBLErrorCode(ips) {
+				p.logger.Debug("rbl: not listed", "ingestion_id", ictx.ID, "remote_ip", ip.String(), "server", srv, "lookup", lookup, "lookup_error", err)
+			}
+		}(server)
 	}
+	wg.Wait()
 
 	if len(hits) > 0 {
 		p.logger.Warn("rbl: IP flagged as spam", "ingestion_id", ictx.ID, "remote_ip", ip.String(), "hits", hits)

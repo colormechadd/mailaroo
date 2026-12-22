@@ -91,12 +91,22 @@ func classifyTrackingPixel(n *html.Node) (StrippedPixel, bool) {
 	}
 	if src != "" {
 		if u, err := url.Parse(src); err == nil {
-			if _, blocked := trackerDomains[u.Hostname()]; blocked {
+			if isTrackerHost(u.Hostname()) {
 				return StrippedPixel{Src: src, Method: "domain"}, true
 			}
 		}
 	}
 	return StrippedPixel{}, false
+}
+
+func isTrackerHost(host string) bool {
+	host = strings.ToLower(host)
+	for domain := range trackerDomains {
+		if host == domain || strings.HasSuffix(host, "."+domain) {
+			return true
+		}
+	}
+	return false
 }
 
 // rewriteForPrivacy parses the HTML body, drops tracking pixels, and rewrites

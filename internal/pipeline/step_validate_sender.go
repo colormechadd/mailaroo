@@ -3,19 +3,91 @@ package pipeline
 import (
 	"bytes"
 	"context"
+	"errors"
+	"net"
 	"net/mail"
 	"strings"
+	"time"
 
 	"github.com/colormechadd/mailaroo/pkg/models"
 	"github.com/emersion/go-msgauth/dkim"
 	"github.com/emersion/go-msgauth/dmarc"
 	"github.com/zaccone/spf"
+	"golang.org/x/net/publicsuffix"
 )
+
+const dnsLookupTimeout = 5 * time.Second
 
 type dkimResult struct {
 	Domain string
 	Pass   bool
 	Err    error
+}
+
+func errString(err error) any {
+	if err == nil {
+		return nil
+	}
+	return err.Error()
+}
+
+// domainsAlign checks RFC 7489 relaxed vs strict domain alignment between
+// an authenticated domain (SPF/DKIM) and the RFC 5322 From header domain.
+func domainsAlign(authDomain, headerDomain string, mode dmarc.AlignmentMode) bool {
+	authDomain = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(authDomain)), ".")
+	headerDomain = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(headerDomain)), ".")
+	if authDomain == "" || headerDomain == "" {
+		return false
+	}
+	if strings.EqualFold(authDomain, headerDomain) {
+		return true
+	}
+	if mode == dmarc.AlignmentStrict {
+		return false
+	}
+	authOrg, err1 := publicsuffix.EffectiveTLDPlusOne(authDomain)
+	headerOrg, err2 := publicsuffix.EffectiveTLDPlusOne(headerDomain)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	return strings.EqualFold(authOrg, headerOrg)
+}
+
+// lookupDMARC queries the DMARC policy for domain, falling back to the
+// organizational domain per RFC 7489 Section 6.6.3 when no policy is found
+// at the exact domain.
+func lookupDMARC(ctx context.Context, domain string, lookupTXT func(context.Context, string) ([]string, error)) (*dmarc.Record, bool, error) {
+	domain = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
+	if domain == "" {
+		return nil, false, dmarc.ErrNoPolicy
+	}
+	if lookupTXT == nil {
+		lookupTXT = net.DefaultResolver.LookupTXT
+	}
+
+	opts := &dmarc.LookupOptions{
+		LookupTXT: func(name string) ([]string, error) {
+			lctx, cancel := context.WithTimeout(ctx, dnsLookupTimeout)
+			defer cancel()
+			return lookupTXT(lctx, name)
+		},
+	}
+
+	rec, err := dmarc.LookupWithOptions(domain, opts)
+	if err == nil {
+		return rec, false, nil
+	}
+	if errors.Is(err, dmarc.ErrNoPolicy) {
+		orgDomain, psErr := publicsuffix.EffectiveTLDPlusOne(domain)
+		if psErr == nil && !strings.EqualFold(orgDomain, domain) {
+			rec, orgErr := dmarc.LookupWithOptions(orgDomain, opts)
+			if orgErr == nil {
+				return rec, true, nil
+			}
+			return nil, true, orgErr
+		}
+	}
+	return nil, false, err
 }
 
 // ValidateSender performs SPF, DKIM and DMARC checks with alignment
@@ -25,20 +97,31 @@ func ValidateSender(ctx context.Context, p *Pipeline, ictx *IngestionContext) (S
 	envelopeDomain := extractDomain(ictx.FromAddress)
 	headerFromDomain := extractHeaderFromDomain(ictx.RawMessage)
 
-	// 1. SPF Check
-	spfRes, spfExp, spfErr := spf.CheckHost(ictx.RemoteIP, envelopeDomain, ictx.FromAddress)
-	spfPass := (spfRes == spf.Pass)
+	// 1. SPF Check (handle null envelope sender for bounces/DSNs cleanly)
+	var (
+		spfPass   bool
+		spfDetail map[string]any
+	)
+	if ictx.FromAddress == "" {
+		spfDetail = map[string]any{
+			"result":      "none",
+			"explanation": "null envelope sender",
+			"error":       nil,
+		}
+	} else {
+		spfRes, spfExp, spfErr := spf.CheckHost(ictx.RemoteIP, envelopeDomain, ictx.FromAddress)
+		spfPass = (spfRes == spf.Pass)
+		spfDetail = map[string]any{
+			"result":      spfRes.String(),
+			"explanation": spfExp,
+			"error":       errString(spfErr),
+		}
+	}
 
 	// 2. DKIM Check
-	dkimStatus, dkimResults, _ := checkDKIM(ictx.RawMessage)
+	dkimStatus, dkimResults, _ := checkDKIM(ctx, ictx.RawMessage)
 	dkimPass := (dkimStatus == StatusPass)
 
-	// Build detail maps
-	spfDetail := map[string]any{
-		"result":      spfRes.String(),
-		"explanation": spfExp,
-		"error":       spfErr,
-	}
 	dkimDetail := make([]any, 0, len(dkimResults))
 	for _, r := range dkimResults {
 		vStatus := "pass"
@@ -48,7 +131,7 @@ func ValidateSender(ctx context.Context, p *Pipeline, ictx *IngestionContext) (S
 		dkimDetail = append(dkimDetail, map[string]any{
 			"domain": r.Domain,
 			"status": vStatus,
-			"error":  r.Err,
+			"error":  errString(r.Err),
 		})
 	}
 
@@ -62,19 +145,24 @@ func ValidateSender(ctx context.Context, p *Pipeline, ictx *IngestionContext) (S
 	if dmarcDomain == "" {
 		dmarcDomain = envelopeDomain
 	}
-	dmarcRecord, dmarcErr := dmarc.Lookup(dmarcDomain)
+	dmarcRecord, usedOrgDomain, dmarcErr := lookupDMARC(ctx, dmarcDomain, nil)
 	if dmarcErr == nil && dmarcRecord != nil {
-		results["dmarc"] = map[string]any{
-			"policy": string(dmarcRecord.Policy),
-			"status": "found",
+		policy := dmarcRecord.Policy
+		if usedOrgDomain && dmarcRecord.SubdomainPolicy != "" {
+			policy = dmarcRecord.SubdomainPolicy
 		}
 
-		// DMARC alignment: authenticated domain must match the RFC5322.From domain
-		spfAligned := spfPass && envelopeDomain != "" && headerFromDomain != "" &&
-			strings.EqualFold(envelopeDomain, headerFromDomain)
+		results["dmarc"] = map[string]any{
+			"policy":          string(policy),
+			"used_org_domain": usedOrgDomain,
+			"status":          "found",
+		}
+
+		// DMARC alignment: authenticated domain must align with the RFC5322.From domain
+		spfAligned := spfPass && domainsAlign(envelopeDomain, headerFromDomain, dmarcRecord.SPFAlignment)
 		dkimAligned := false
 		for _, r := range dkimResults {
-			if r.Pass && strings.EqualFold(r.Domain, headerFromDomain) {
+			if r.Pass && domainsAlign(r.Domain, headerFromDomain, dmarcRecord.DKIMAlignment) {
 				dkimAligned = true
 				break
 			}
@@ -85,7 +173,7 @@ func ValidateSender(ctx context.Context, p *Pipeline, ictx *IngestionContext) (S
 		}
 
 		// Neither SPF nor DKIM aligned — apply DMARC policy
-		switch dmarcRecord.Policy {
+		switch policy {
 		case dmarc.PolicyNone:
 			return StatusPass, results, nil
 		case dmarc.PolicyReject, dmarc.PolicyQuarantine:
@@ -101,7 +189,7 @@ func ValidateSender(ctx context.Context, p *Pipeline, ictx *IngestionContext) (S
 
 	results["dmarc"] = map[string]any{
 		"status": "not_found",
-		"error":  dmarcErr,
+		"error":  errString(dmarcErr),
 	}
 
 	// No DMARC policy — fall back to traditional SPF/DKIM validation
@@ -115,9 +203,15 @@ func ValidateSender(ctx context.Context, p *Pipeline, ictx *IngestionContext) (S
 	return StatusQuarantined, results, nil
 }
 
-func checkDKIM(raw []byte) (StepStatus, []dkimResult, error) {
+func checkDKIM(ctx context.Context, raw []byte) (StepStatus, []dkimResult, error) {
 	r := bytes.NewReader(raw)
-	verifications, err := dkim.Verify(r)
+	verifications, err := dkim.VerifyWithOptions(r, &dkim.VerifyOptions{
+		LookupTXT: func(domain string) ([]string, error) {
+			lctx, cancel := context.WithTimeout(ctx, dnsLookupTimeout)
+			defer cancel()
+			return net.DefaultResolver.LookupTXT(lctx, domain)
+		},
+	})
 	if err != nil {
 		return StatusError, nil, err
 	}

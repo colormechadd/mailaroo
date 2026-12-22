@@ -20,6 +20,7 @@ func Finalize(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepSta
 	}
 
 	ictx.IsRead = isRead
+	ictx.FinalStatus = status
 	return StatusPass, map[string]any{"status": status}, nil
 }
 

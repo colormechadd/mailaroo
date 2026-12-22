@@ -1,24 +1,32 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/colormechadd/mailaroo/internal/classifier"
 	"github.com/colormechadd/mailaroo/internal/config"
 	"github.com/colormechadd/mailaroo/internal/db"
+	"github.com/colormechadd/mailaroo/internal/filterengine"
 	"github.com/colormechadd/mailaroo/internal/mail"
 	"github.com/colormechadd/mailaroo/internal/rspamd"
 	"github.com/colormechadd/mailaroo/internal/storage"
 	"github.com/colormechadd/mailaroo/pkg/models"
+	gomail "github.com/emersion/go-message/mail"
 	"github.com/google/uuid"
+	"github.com/microcosm-cc/bluemonday"
 	"golang.org/x/time/rate"
 )
+
+var stripTagsPolicy = bluemonday.StripTagsPolicy()
 
 type Stage string
 
@@ -109,10 +117,11 @@ func NewPipeline(cfg *config.Config, db db.PipelineDB, storage storage.Storage, 
 	p.Register(StageConnect, "rbl", ValidateRBL)
 	p.Register(StageRcptTo, "from_address_block", CheckBlockingRules)
 	p.Register(StageData, "validate_sender", ValidateSender)
+	p.Register(StageData, "check_spam", CheckSpam)
+	p.Register(StageData, "from_header_block", CheckHeaderBlockingRules)
 	p.Register(StageData, "strip_tracking_pixels", StripTrackingPixels)
 	p.Register(StageData, "deliver", Deliver)
 	p.Register(StageData, "parse_dsn", ParseDSN)
-	p.Register(StageData, "check_spam", CheckSpam)
 	p.Register(StageData, "classify_email", ClassifyEmail)
 	p.Register(StageData, "apply_filter_rules", ApplyFilterRules)
 	p.Register(StageData, "finalize", Finalize)
@@ -137,6 +146,96 @@ type IngestionContext struct {
 	Quarantined         bool
 	IsRead              bool
 	Category            string
+	FinalStatus         models.EmailStatus
+	ParsedMessage       *filterengine.ParsedMessage
+}
+
+func formatAddressList(addrs []*gomail.Address) string {
+	parts := make([]string, 0, len(addrs))
+	for _, a := range addrs {
+		if a == nil {
+			continue
+		}
+		if a.Name != "" {
+			parts = append(parts, a.String())
+		} else if a.Address != "" {
+			parts = append(parts, a.Address)
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// GetParsedMessage lazily parses ictx.RawMessage once and caches the result.
+func (ictx *IngestionContext) GetParsedMessage() *filterengine.ParsedMessage {
+	if ictx.ParsedMessage != nil {
+		return ictx.ParsedMessage
+	}
+
+	msg := &filterengine.ParsedMessage{
+		From: ictx.FromAddress,
+	}
+	if len(ictx.ToAddresses) > 0 {
+		msg.To = ictx.ToAddresses[0]
+	}
+
+	mr, err := gomail.CreateReader(bytes.NewReader(ictx.RawMessage))
+	if err != nil {
+		ictx.ParsedMessage = msg
+		return msg
+	}
+	defer mr.Close()
+
+	h := mr.Header
+	if addrs, err := h.AddressList("From"); err == nil && len(addrs) > 0 {
+		if formatted := formatAddressList(addrs); formatted != "" {
+			msg.From = formatted
+		}
+	} else if rawFrom := strings.TrimSpace(h.Get("From")); rawFrom != "" {
+		msg.From = rawFrom
+	}
+
+	if addrs, err := h.AddressList("To"); err == nil && len(addrs) > 0 {
+		if formatted := formatAddressList(addrs); formatted != "" {
+			msg.To = formatted
+		}
+	} else if rawTo := strings.TrimSpace(h.Get("To")); rawTo != "" {
+		msg.To = rawTo
+	}
+
+	if subject, err := h.Subject(); err == nil {
+		msg.Subject = subject
+	}
+
+	var plainBody, htmlBody string
+	for {
+		part, err := mr.NextPart()
+		if err != nil {
+			break
+		}
+		switch ph := part.Header.(type) {
+		case *gomail.InlineHeader:
+			ct, _, _ := ph.ContentType()
+			if ct == "text/plain" && plainBody == "" {
+				b, _ := io.ReadAll(part.Body)
+				plainBody = string(b)
+			} else if ct == "text/html" && htmlBody == "" {
+				b, _ := io.ReadAll(part.Body)
+				htmlBody = string(b)
+			}
+		case *gomail.AttachmentHeader:
+			_ = ph
+			msg.HasAttachment = true
+		}
+	}
+
+	if plainBody != "" {
+		msg.Body = plainBody
+	} else if htmlBody != "" {
+		msg.Body = stripTagsPolicy.Sanitize(htmlBody)
+	}
+
+	ictx.ParsedMessage = msg
+	return msg
 }
 
 func (p *Pipeline) Register(stage Stage, name string, fn Step) {
@@ -231,7 +330,7 @@ func (p *Pipeline) runStep(ctx context.Context, ictx *IngestionContext, name str
 	}
 
 	step := &models.IngestionStep{
-		ID:          uuid.New(),
+		ID:          uuid.Must(uuid.NewV7()),
 		IngestionID: ictx.ID,
 		StepName:    name,
 		Status:      string(status),

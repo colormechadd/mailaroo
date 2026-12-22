@@ -26,11 +26,17 @@ func ParseDSN(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepSta
 		return StatusSkipped, nil, nil
 	}
 
-	dsnStatus, diagnostic := parseDSNMessage(ictx.RawMessage)
+	dsnStatus, diagnostic, found := parseDSNMessage(ictx.RawMessage)
+	if !found || dsnStatus == "" {
+		return StatusSkipped, nil, nil
+	}
+
 	lastError := fmt.Sprintf("bounce: status=%s diagnostic=%s", dsnStatus, diagnostic)
 
 	if err := p.db.UpdateOutboundJobFailed(ctx, jobID, lastError); err != nil {
-		p.logger.Error("failed to update outbound job via bounce DSN", "job_id", jobID, "error", err)
+		if p.logger != nil {
+			p.logger.Error("failed to update outbound job via bounce DSN", "job_id", jobID, "error", err)
+		}
 	}
 
 	return StatusPass, map[string]any{
@@ -56,22 +62,24 @@ func extractBounceJobID(address string) (uuid.UUID, bool) {
 
 // parseDSNMessage walks a multipart/report message and extracts the Status and
 // Diagnostic-Code fields from the message/delivery-status part (RFC 3464).
-func parseDSNMessage(raw []byte) (status, diagnostic string) {
+// Returns ok=true only when a valid multipart/report contains a
+// message/delivery-status part with a non-empty Status field.
+func parseDSNMessage(raw []byte) (status, diagnostic string, ok bool) {
 	br := bufio.NewReader(bytes.NewReader(raw))
 	tp := textproto.NewReader(br)
 
 	headers, err := tp.ReadMIMEHeader()
 	if err != nil {
-		return
+		return "", "", false
 	}
 
 	mediaType, params, err := mime.ParseMediaType(headers.Get("Content-Type"))
 	if err != nil || !strings.EqualFold(mediaType, "multipart/report") {
-		return
+		return "", "", false
 	}
 	boundary := params["boundary"]
 	if boundary == "" {
-		return
+		return "", "", false
 	}
 
 	mr := multipart.NewReader(br, boundary)
@@ -85,21 +93,39 @@ func parseDSNMessage(raw []byte) (status, diagnostic string) {
 			continue
 		}
 		body, _ := io.ReadAll(part)
-		return parseDSNFields(string(body))
+		status, diagnostic = parseDSNFields(string(body))
+		return status, diagnostic, status != ""
 	}
-	return
+	return "", "", false
 }
 
-// parseDSNFields extracts Status and Diagnostic-Code from a delivery-status body.
+// parseDSNFields extracts Status and Diagnostic-Code from a delivery-status body,
+// handling RFC 3464 folded multi-line Diagnostic-Code continuation lines.
 func parseDSNFields(body string) (status, diagnostic string) {
-	for line := range strings.SplitSeq(body, "\n") {
-		line = strings.TrimSpace(line)
-		lower := strings.ToLower(line)
+	inDiagnostic := false
+	for rawLine := range strings.SplitSeq(body, "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		if inDiagnostic && (strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t")) {
+			cont := strings.TrimSpace(line)
+			if cont != "" {
+				if diagnostic == "" {
+					diagnostic = cont
+				} else {
+					diagnostic += " " + cont
+				}
+			}
+			continue
+		}
+		inDiagnostic = false
+
+		trimmed := strings.TrimSpace(line)
+		lower := strings.ToLower(trimmed)
 		if strings.HasPrefix(lower, "status:") {
-			status = strings.TrimSpace(line[7:])
+			status = strings.TrimSpace(trimmed[7:])
 		} else if strings.HasPrefix(lower, "diagnostic-code:") {
-			diagnostic = strings.TrimSpace(line[16:])
+			diagnostic = strings.TrimSpace(trimmed[16:])
+			inDiagnostic = true
 		}
 	}
-	return
+	return status, diagnostic
 }

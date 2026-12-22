@@ -401,5 +401,7 @@ func filterFormData(rule *models.FilterRule) string {
 }
 
 func stripBackslashes(s string) string {
+	s = strings.TrimPrefix(s, "^")
+	s = strings.TrimSuffix(s, "$")
 	return strings.ReplaceAll(s, `\`, "")
 }

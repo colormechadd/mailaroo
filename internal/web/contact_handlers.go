@@ -355,7 +355,7 @@ func (s *Server) handleContactToggleBlock(w http.ResponseWriter, r *http.Request
 			return
 		}
 	} else {
-		pattern := regexp.QuoteMeta(contact.Email)
+		pattern := "^" + regexp.QuoteMeta(contact.Email) + "$"
 		if err := s.DB.CreateBlockRule(r.Context(), mailboxID, user.ID, pattern); err != nil {
 			s.logger.Error("failed to create block rule", "error", err)
 			http.Error(w, "Internal error", http.StatusInternalServerError)

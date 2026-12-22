@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 type ClaudeConfig struct {
@@ -36,7 +37,7 @@ func NewClaude(cfg ClaudeConfig) Classifier {
 			Model:  model,
 			URL:    url,
 		},
-		client: &http.Client{},
+		client: &http.Client{Timeout: 15 * time.Second},
 	}
 }
 
@@ -72,11 +73,7 @@ func (c *claudeProvider) Classify(ctx context.Context, input ClassifyInput) (Cat
 	b.WriteString("\nSubject: ")
 	b.WriteString(input.Subject)
 	b.WriteString("\nBody:\n")
-	if len(input.Body) > 4096 {
-		b.WriteString(input.Body[:4096])
-	} else {
-		b.WriteString(input.Body)
-	}
+	b.WriteString(truncateUTF8(input.Body, 4096))
 
 	body := claudeRequest{
 		Model:     c.config.Model,

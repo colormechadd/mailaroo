@@ -86,7 +86,7 @@ func (db *DB) IsBlockedByMailboxRules(ctx context.Context, mailboxID uuid.UUID, 
 		FROM mailbox_block_rule
 		WHERE mailbox_id = $1
 		  AND is_active = TRUE
-		  AND $2 ~ address_pattern
+		  AND $2 ~* address_pattern
 		LIMIT 1
 	`, mailboxID, fromAddress)
 	if err == sql.ErrNoRows {

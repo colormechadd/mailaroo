@@ -21,7 +21,10 @@ func CheckSpam(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepSt
 
 	result, err := p.rspamd.Check(ctx, ictx.RawMessage)
 	if err != nil {
-		return StatusError, nil, err
+		if p.logger != nil {
+			p.logger.Warn("check_spam: rspamd error, failing open", "ingestion_id", ictx.ID, "error", err)
+		}
+		return StatusNeutral, map[string]any{"error": err.Error()}, nil
 	}
 
 	// Top-10 symbols by absolute score
@@ -49,7 +52,8 @@ func CheckSpam(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepSt
 
 	threshold := p.cfg.Spam.QuarantineThreshold
 	if result.Score >= threshold || result.Action == "reject" {
-		return StatusFail, details, nil
+		ictx.Quarantined = true
+		return StatusQuarantined, details, nil
 	}
 
 	return StatusPass, details, nil

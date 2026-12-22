@@ -70,7 +70,8 @@ func rebuildMessageWithStrippedPixels(raw []byte) (cleaned []byte, originalHTML 
 		body       []byte
 	}
 
-	var parts []savedPart
+	var inlineParts []savedPart
+	var attachmentParts []savedPart
 	var allPixels []mail.StrippedPixel
 	var firstOriginalHTML string
 
@@ -91,22 +92,25 @@ func rebuildMessageWithStrippedPixels(raw []byte) (cleaned []byte, originalHTML 
 
 		switch h := p.Header.(type) {
 		case *gomail.InlineHeader:
+			hh := gomail.InlineHeader{Header: h.Header.Copy()}
+			hh.Del("Content-Transfer-Encoding")
 			ct, _, _ := h.ContentType()
 			if ct == "text/html" {
-				raw := string(body)
-				stripped, pxs := mail.StripTrackingPixelsFromHTML(raw)
+				rawHTML := string(body)
+				stripped, pxs := mail.StripTrackingPixelsFromHTML(rawHTML)
 				if firstOriginalHTML == "" {
-					firstOriginalHTML = raw
+					firstOriginalHTML = rawHTML
 				}
 				allPixels = append(allPixels, pxs...)
 				body = []byte(stripped)
+				hh.SetContentType("text/html", map[string]string{"charset": "utf-8"})
 			}
-			hh := gomail.InlineHeader{Header: h.Header.Copy()}
-			parts = append(parts, savedPart{inline: &hh, body: body})
+			inlineParts = append(inlineParts, savedPart{inline: &hh, body: body})
 
 		case *gomail.AttachmentHeader:
 			hh := gomail.AttachmentHeader{Header: h.Header.Copy()}
-			parts = append(parts, savedPart{attachment: &hh, body: body})
+			hh.Del("Content-Transfer-Encoding")
+			attachmentParts = append(attachmentParts, savedPart{attachment: &hh, body: body})
 		}
 	}
 
@@ -114,33 +118,62 @@ func rebuildMessageWithStrippedPixels(raw []byte) (cleaned []byte, originalHTML 
 		return nil, "", nil, nil
 	}
 
-	// Reconstruct the message. CreateWriter wraps it in multipart/mixed and
-	// preserves all original top-level headers (From, To, Subject, etc.).
+	// Copy top-level headers into a fresh header, stripping Content-Type and
+	// Content-Transfer-Encoding so gomail.CreateWriter constructs clean MIME structure
+	// while preserving From, To, Subject, Date, Message-ID, threading headers, etc.
+	topHeader := mr.Header.Copy()
+	topHeader.Del("Content-Type")
+	topHeader.Del("Content-Transfer-Encoding")
+
 	var buf bytes.Buffer
-	mw, err := gomail.CreateWriter(&buf, mr.Header)
+	mw, err := gomail.CreateWriter(&buf, topHeader)
 	if err != nil {
 		return nil, firstOriginalHTML, allPixels, err
 	}
 
-	for _, pt := range parts {
-		if pt.inline != nil {
-			pw, err := mw.CreateSingleInline(*pt.inline)
+	if len(inlineParts) > 1 {
+		iw, err := mw.CreateInline()
+		if err != nil {
+			return nil, firstOriginalHTML, allPixels, err
+		}
+		for _, pt := range inlineParts {
+			pw, err := iw.CreatePart(*pt.inline)
 			if err != nil {
 				return nil, firstOriginalHTML, allPixels, err
 			}
 			if _, err := pw.Write(pt.body); err != nil {
 				return nil, firstOriginalHTML, allPixels, err
 			}
-			pw.Close()
-		} else if pt.attachment != nil {
-			pw, err := mw.CreateAttachment(*pt.attachment)
-			if err != nil {
+			if err := pw.Close(); err != nil {
 				return nil, firstOriginalHTML, allPixels, err
 			}
-			if _, err := pw.Write(pt.body); err != nil {
-				return nil, firstOriginalHTML, allPixels, err
-			}
-			pw.Close()
+		}
+		if err := iw.Close(); err != nil {
+			return nil, firstOriginalHTML, allPixels, err
+		}
+	} else if len(inlineParts) == 1 {
+		pw, err := mw.CreateSingleInline(*inlineParts[0].inline)
+		if err != nil {
+			return nil, firstOriginalHTML, allPixels, err
+		}
+		if _, err := pw.Write(inlineParts[0].body); err != nil {
+			return nil, firstOriginalHTML, allPixels, err
+		}
+		if err := pw.Close(); err != nil {
+			return nil, firstOriginalHTML, allPixels, err
+		}
+	}
+
+	for _, pt := range attachmentParts {
+		pw, err := mw.CreateAttachment(*pt.attachment)
+		if err != nil {
+			return nil, firstOriginalHTML, allPixels, err
+		}
+		if _, err := pw.Write(pt.body); err != nil {
+			return nil, firstOriginalHTML, allPixels, err
+		}
+		if err := pw.Close(); err != nil {
+			return nil, firstOriginalHTML, allPixels, err
 		}
 	}
 

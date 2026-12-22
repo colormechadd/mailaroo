@@ -108,6 +108,40 @@ func TestStripTrackingPixels_ByDomain(t *testing.T) {
 	}
 }
 
+func TestStripTrackingPixels_BySubdomainCaseInsensitive(t *testing.T) {
+	tests := []struct {
+		name    string
+		src     string
+		blocked bool
+	}{
+		{"sendgrid subdomain", "https://o1.trk.sendgrid.net/open.gif", true},
+		{"hubspot uppercase subdomain", "https://OPEN.TRACK.HUBSPOT.COM/pixel.png", true},
+		{"lookalike non-subdomain", "https://not-sendgrid.net/banner.png", false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			input := `<html><body><img src="` + tc.src + `" width="100" height="100"></body></html>`
+			got, pixels := StripTrackingPixelsFromHTML(input)
+			if tc.blocked {
+				if strings.Contains(got, tc.src) {
+					t.Errorf("expected tracker pixel %s to be removed, got: %s", tc.src, got)
+				}
+				if len(pixels) != 1 || pixels[0].Method != "domain" {
+					t.Errorf("expected one domain pixel for %s, got: %v", tc.src, pixels)
+				}
+			} else {
+				if !strings.Contains(got, tc.src) {
+					t.Errorf("expected non-tracker image %s to be preserved, got: %s", tc.src, got)
+				}
+				if len(pixels) != 0 {
+					t.Errorf("expected no pixels removed for %s, got: %v", tc.src, pixels)
+				}
+			}
+		})
+	}
+}
+
 func TestStripTrackingPixels_NormalImageUntouched(t *testing.T) {
 	input := `<html><body><img src="https://example.com/banner.png" width="600" height="200"></body></html>`
 	got, pixels := StripTrackingPixelsFromHTML(input)

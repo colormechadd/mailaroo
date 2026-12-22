@@ -23,6 +23,7 @@ func TestFinalize(t *testing.T) {
 		status, _, err := Finalize(ctx, p, ictx)
 		assert.NoError(t, err)
 		assert.Equal(t, StatusPass, status)
+		assert.Equal(t, models.StatusInbox, ictx.FinalStatus)
 		mockDB.AssertExpectations(t)
 	})
 
@@ -32,6 +33,7 @@ func TestFinalize(t *testing.T) {
 		status, _, err := Finalize(ctx, p, ictx)
 		assert.NoError(t, err)
 		assert.Equal(t, StatusPass, status)
+		assert.Equal(t, models.StatusArchived, ictx.FinalStatus)
 		mockDB.AssertExpectations(t)
 	})
 
@@ -104,6 +106,7 @@ func TestFinalize(t *testing.T) {
 		status, _, err := Finalize(ctx, p, ictx)
 		assert.NoError(t, err)
 		assert.Equal(t, StatusPass, status)
+		assert.Equal(t, models.StatusDeleted, ictx.FinalStatus)
 		mockDB.AssertExpectations(t)
 	})
 }

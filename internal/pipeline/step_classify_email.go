@@ -2,16 +2,19 @@ package pipeline
 
 import (
 	"context"
+	"time"
 
 	"github.com/colormechadd/mailaroo/internal/classifier"
 )
+
+const classifyTimeout = 15 * time.Second
 
 func ClassifyEmail(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepStatus, any, error) {
 	if p.classifier == nil {
 		return StatusSkipped, nil, nil
 	}
 
-	msg := parsedMessageFromRaw(ictx.FromAddress, ictx.ToAddresses, ictx.RawMessage)
+	msg := ictx.GetParsedMessage()
 
 	input := classifier.ClassifyInput{
 		From:    msg.From,
@@ -20,9 +23,14 @@ func ClassifyEmail(ctx context.Context, p *Pipeline, ictx *IngestionContext) (St
 		Body:    msg.Body,
 	}
 
-	category, err := p.classifier.Classify(ctx, input)
+	classifyCtx, cancel := context.WithTimeout(ctx, classifyTimeout)
+	defer cancel()
+
+	category, err := p.classifier.Classify(classifyCtx, input)
 	if err != nil {
-		p.logger.Warn("classifier error, skipping", "error", err)
+		if p.logger != nil {
+			p.logger.Warn("classifier error, skipping", "error", err)
+		}
 		return StatusSkipped, nil, nil
 	}
 

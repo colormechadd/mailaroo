@@ -1,12 +1,9 @@
 package pipeline
 
 import (
-	"bytes"
 	"context"
-	"io"
 
 	"github.com/colormechadd/mailaroo/internal/filterengine"
-	gomail "github.com/emersion/go-message/mail"
 )
 
 // ApplyFilterRules evaluates user-defined filter rules against the incoming email.
@@ -20,7 +17,7 @@ func ApplyFilterRules(ctx context.Context, p *Pipeline, ictx *IngestionContext) 
 		return StatusPass, map[string]any{"matched": false}, nil
 	}
 
-	msg := parsedMessageFromRaw(ictx.FromAddress, ictx.ToAddresses, ictx.RawMessage)
+	msg := ictx.GetParsedMessage()
 
 	engine := &filterengine.RuleEngine{}
 	matched, err := engine.MatchAll(rules, msg)
@@ -55,44 +52,4 @@ func ApplyFilterRules(ctx context.Context, p *Pipeline, ictx *IngestionContext) 
 		"action":  first.Action,
 		"rules":   matchedRules,
 	}, nil
-}
-
-func parsedMessageFromRaw(from string, to []string, raw []byte) *filterengine.ParsedMessage {
-	msg := &filterengine.ParsedMessage{
-		From: from,
-	}
-	if len(to) > 0 {
-		msg.To = to[0]
-	}
-
-	mr, err := gomail.CreateReader(bytes.NewReader(raw))
-	if err != nil {
-		return msg
-	}
-	defer mr.Close()
-
-	h := mr.Header
-	if subject, err := h.Subject(); err == nil {
-		msg.Subject = subject
-	}
-
-	for {
-		part, err := mr.NextPart()
-		if err != nil {
-			break
-		}
-		switch ph := part.Header.(type) {
-		case *gomail.InlineHeader:
-			ct, _, _ := ph.ContentType()
-			if (ct == "text/plain" || ct == "text/html") && msg.Body == "" {
-				b, _ := io.ReadAll(part.Body)
-				msg.Body = string(b)
-			}
-		case *gomail.AttachmentHeader:
-			_ = ph
-			msg.HasAttachment = true
-		}
-	}
-
-	return msg
 }

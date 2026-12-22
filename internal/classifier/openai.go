@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
+	"unicode/utf8"
 )
 
 type OpenAIConfig struct {
@@ -33,12 +35,26 @@ func NewOpenAI(cfg OpenAIConfig) Classifier {
 	}
 	return &openAIProvider{
 		config: OpenAIConfig{
-			APIKey: cfg.APIKey,
-			Model:  model,
-			URL:    url,
+			APIKey:          cfg.APIKey,
+			Model:           model,
+			URL:             url,
+			DisableThinking: cfg.DisableThinking,
 		},
-		client: &http.Client{},
+		client: &http.Client{Timeout: 15 * time.Second},
 	}
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	for maxBytes > 0 && !utf8.RuneStart(s[maxBytes]) {
+		maxBytes--
+	}
+	return s[:maxBytes]
 }
 
 type chatMessage struct {
@@ -73,11 +89,7 @@ func (o *openAIProvider) Classify(ctx context.Context, input ClassifyInput) (Cat
 	b.WriteString("\nSubject: ")
 	b.WriteString(input.Subject)
 	b.WriteString("\nBody:\n")
-	if len(input.Body) > 4096 {
-		b.WriteString(input.Body[:4096])
-	} else {
-		b.WriteString(input.Body)
-	}
+	b.WriteString(truncateUTF8(input.Body, 4096))
 
 	body := chatRequest{
 		Model: o.config.Model,

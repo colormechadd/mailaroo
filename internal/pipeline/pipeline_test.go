@@ -141,3 +141,150 @@ func TestProcess_FailureLeavesQuarantined(t *testing.T) {
 		}
 	}
 }
+
+func TestNewPipeline_StageDataOrder(t *testing.T) {
+	p := NewPipeline(&config.Config{}, nil, nil, nil, nil, nil, nil)
+	var dataSteps []string
+	for _, s := range p.steps {
+		if s.Stage == StageData {
+			dataSteps = append(dataSteps, s.Name)
+		}
+	}
+
+	expected := []string{
+		"validate_sender",
+		"check_spam",
+		"from_header_block",
+		"strip_tracking_pixels",
+		"deliver",
+		"parse_dsn",
+		"classify_email",
+		"apply_filter_rules",
+		"finalize",
+		"notify",
+	}
+
+	if len(dataSteps) != len(expected) {
+		t.Fatalf("expected %d StageData steps, got %d: %v", len(expected), len(dataSteps), dataSteps)
+	}
+	for i := range expected {
+		if dataSteps[i] != expected[i] {
+			t.Errorf("StageData step[%d] = %q, want %q (all: %v)", i, dataSteps[i], expected[i], dataSteps)
+		}
+	}
+}
+
+func TestIngestionContext_GetParsedMessage(t *testing.T) {
+	t.Run("caches result and extracts RFC 5322 headers, plain text, and attachment", func(t *testing.T) {
+		raw := "From: Alice <alice@example.com>\r\n" +
+			"To: Bob <bob@example.com>\r\n" +
+			"Subject: Quarterly Report\r\n" +
+			"MIME-Version: 1.0\r\n" +
+			"Content-Type: multipart/mixed; boundary=b1\r\n\r\n" +
+			"--b1\r\n" +
+			"Content-Type: text/html; charset=utf-8\r\n\r\n" +
+			"<p>HTML body</p>\r\n" +
+			"--b1\r\n" +
+			"Content-Type: text/plain; charset=utf-8\r\n\r\n" +
+			"Plain text body\r\n" +
+			"--b1\r\n" +
+			"Content-Type: application/pdf; name=\"report.pdf\"\r\n" +
+			"Content-Disposition: attachment; filename=\"report.pdf\"\r\n\r\n" +
+			"%PDF-1.4\r\n" +
+			"--b1--\r\n"
+
+		ictx := &IngestionContext{
+			FromAddress: "envelope@sender.com",
+			ToAddresses: []string{"envelope@rcpt.com"},
+			RawMessage:  []byte(raw),
+		}
+
+		msg1 := ictx.GetParsedMessage()
+		msg2 := ictx.GetParsedMessage()
+		if msg1 != msg2 {
+			t.Fatalf("expected GetParsedMessage to return cached pointer")
+		}
+		if msg1.From != `"Alice" <alice@example.com>` {
+			t.Errorf("From = %q, want %q", msg1.From, `"Alice" <alice@example.com>`)
+		}
+		if msg1.To != `"Bob" <bob@example.com>` {
+			t.Errorf("To = %q, want %q", msg1.To, `"Bob" <bob@example.com>`)
+		}
+		if msg1.Subject != "Quarterly Report" {
+			t.Errorf("Subject = %q, want %q", msg1.Subject, "Quarterly Report")
+		}
+		if msg1.Body != "Plain text body" {
+			t.Errorf("Body = %q, want %q", msg1.Body, "Plain text body")
+		}
+		if !msg1.HasAttachment {
+			t.Errorf("HasAttachment = false, want true")
+		}
+	})
+
+	t.Run("strips HTML tags when only text/html is present", func(t *testing.T) {
+		raw := "From: sender@example.com\r\n" +
+			"Subject: HTML only\r\n" +
+			"MIME-Version: 1.0\r\n" +
+			"Content-Type: text/html; charset=utf-8\r\n\r\n" +
+			"<html><body><h1>Hello</h1><p>Click <a href=\"https://ex.com\">here</a></p></body></html>"
+
+		ictx := &IngestionContext{
+			FromAddress: "env@example.com",
+			ToAddresses: []string{"rcpt@example.com"},
+			RawMessage:  []byte(raw),
+		}
+
+		msg := ictx.GetParsedMessage()
+		if msg.From != "sender@example.com" {
+			t.Errorf("From = %q, want %q", msg.From, "sender@example.com")
+		}
+		if msg.To != "rcpt@example.com" {
+			t.Errorf("To = %q, want fallback %q", msg.To, "rcpt@example.com")
+		}
+		if msg.Body != "HelloClick here" {
+			t.Errorf("Body = %q, want stripped text without HTML tags", msg.Body)
+		}
+	})
+
+	t.Run("falls back to envelope addresses when headers are missing", func(t *testing.T) {
+		ictx := &IngestionContext{
+			FromAddress: "env-from@example.com",
+			ToAddresses: []string{"env-to@example.com"},
+			RawMessage:  []byte("Subject: No From or To\r\n\r\nhello"),
+		}
+
+		msg := ictx.GetParsedMessage()
+		if msg.From != "env-from@example.com" {
+			t.Errorf("From = %q, want %q", msg.From, "env-from@example.com")
+		}
+		if msg.To != "env-to@example.com" {
+			t.Errorf("To = %q, want %q", msg.To, "env-to@example.com")
+		}
+	})
+}
+
+func TestRunStep_UsesUUIDv7(t *testing.T) {
+	mockDB := new(MockDB)
+	p := NewPipeline(&config.Config{}, mockDB, nil, nil, nil, nil, nil)
+	ictx := &IngestionContext{ID: uuid.Must(uuid.NewV7())}
+
+	var recordedID uuid.UUID
+	mockDB.On("CreateIngestionStep", mock.Anything, mock.MatchedBy(func(s *models.IngestionStep) bool {
+		recordedID = s.ID
+		return s.StepName == "noop" && s.Status == string(StatusPass)
+	})).Return(nil).Once()
+
+	status, err := p.runStep(context.Background(), ictx, "noop", func(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepStatus, any, error) {
+		return StatusPass, nil, nil
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if status != StatusPass {
+		t.Fatalf("status = %q, want %q", status, StatusPass)
+	}
+	if recordedID.Version() != 7 {
+		t.Errorf("step ID version = %d, want 7 (UUIDv7)", recordedID.Version())
+	}
+	mockDB.AssertExpectations(t)
+}

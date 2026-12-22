@@ -3,6 +3,7 @@ package trashpurge
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/colormechadd/mailaroo/internal/db"
@@ -29,6 +30,19 @@ func Run(database db.PurgeDB, store storage.Storage) {
 			if err := store.Delete(ctx, email.StorageKey); err != nil {
 				log.Error("trash purge: failed to delete email body", "email_id", email.ID, "key", email.StorageKey, "error", err)
 				failed = true
+			}
+			if strings.Contains(email.StorageKey, "/processed.eml") {
+				origKey := strings.Replace(email.StorageKey, "/processed.eml", "/original.eml", 1)
+				exists, err := store.Exists(ctx, origKey)
+				if err != nil {
+					log.Error("trash purge: failed to check original email existence", "email_id", email.ID, "key", origKey, "error", err)
+					failed = true
+				} else if exists {
+					if err := store.Delete(ctx, origKey); err != nil {
+						log.Error("trash purge: failed to delete original email", "email_id", email.ID, "key", origKey, "error", err)
+						failed = true
+					}
+				}
 			}
 		}
 		for _, key := range attachmentKeys {
