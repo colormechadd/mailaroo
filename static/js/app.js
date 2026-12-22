@@ -166,10 +166,13 @@
 			if (!doc || !doc.body) return;
 			const height = Math.max(
 				doc.body.scrollHeight || 0,
-				doc.documentElement ? doc.documentElement.scrollHeight : 0,
+				doc.documentElement ? doc.documentElement.offsetHeight : 0,
 				200
 			);
-			iframe.style.height = (height + 24) + 'px';
+			const targetHeight = (height + 24) + 'px';
+			if (iframe.style.height !== targetHeight) {
+				iframe.style.height = targetHeight;
+			}
 		} catch (_) {
 			// Cross-origin fallback: keep min-height
 		}
@@ -180,30 +183,43 @@
 			if (iframe.dataset.frameBound === 'true') return;
 			iframe.dataset.frameBound = 'true';
 
+			let activeObserver = null;
+
 			const onLoad = function () {
 				resizeEmailIframe(iframe);
 				try {
 					const doc = iframe.contentDocument;
 					if (!doc || !doc.body) return;
+					if (activeObserver) {
+						activeObserver.disconnect();
+						activeObserver = null;
+					}
 					if (typeof ResizeObserver !== 'undefined') {
-						const ro = new ResizeObserver(function () {
+						// Observe doc.body from the parent window's execution context.
+						// Do not attach addEventListener to nodes inside the sandboxed
+						// srcdoc frame (which intentionally omits allow-scripts), as
+						// Chromium/WebKit block invoking listeners whose target lives
+						// in a script-sandboxed document.
+						activeObserver = new ResizeObserver(function () {
+							if (!iframe.isConnected) {
+								activeObserver.disconnect();
+								return;
+							}
 							resizeEmailIframe(iframe);
 						});
-						ro.observe(doc.body);
+						activeObserver.observe(doc.body);
 					}
-					doc.querySelectorAll('img').forEach(function (img) {
-						if (!img.complete) {
-							img.addEventListener('load', function () { resizeEmailIframe(iframe); }, { once: true });
-							img.addEventListener('error', function () { resizeEmailIframe(iframe); }, { once: true });
-						}
-					});
 				} catch (_) {
 					// Ignore
 				}
 			};
 
 			iframe.addEventListener('load', onLoad);
-			if (iframe.contentDocument && iframe.contentDocument.readyState === 'complete') {
+			if (
+				iframe.contentDocument &&
+				iframe.contentDocument.readyState === 'complete' &&
+				iframe.contentDocument.URL !== 'about:blank'
+			) {
 				onLoad();
 			}
 		});

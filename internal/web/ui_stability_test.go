@@ -173,4 +173,11 @@ func TestEmailDetailUsesSandboxedIframe(t *testing.T) {
 	assert.NotContains(t, out, "allow-scripts")
 	assert.NotContains(t, out, "<script>")
 	assert.NotContains(t, out, "alpine:init")
+
+	// Ensure parent JS never attaches event listeners onto nodes inside the
+	// script-sandboxed about:srcdoc iframe (which triggers Chromium/WebKit
+	// "Blocked script execution in 'about:srcdoc'" errors).
+	appJS, err := static.FS.ReadFile("js/app.js")
+	require.NoError(t, err)
+	assert.NotContains(t, string(appJS), "img.addEventListener")
 }
