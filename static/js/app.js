@@ -345,8 +345,11 @@
 		return {
 			sending: false,
 			dragging: false,
+			mdDragging: false,
 			draftTimer: null,
 			attachments: [],
+			inlineImages: [],
+			inlineImageSeq: 0,
 			mode: initialMode,
 			mdTab: 'write',
 			mdPreviewHTML: '',
@@ -425,12 +428,114 @@
 				const md = mdEl ? mdEl.value : '';
 				this.mdPreviewLoading = true;
 				try {
-					this.mdPreviewHTML = await renderMarkdownPreview(md);
+					let html = await renderMarkdownPreview(md);
+					this.inlineImages.forEach(img => {
+						html = html.split('src="cid:' + img.cid + '"').join('src="' + img.url + '"');
+					});
+					this.mdPreviewHTML = html;
 				} catch (_) {
 					this.mdPreviewHTML = '<p class="text-sm text-red-500">Could not render preview. Please try again.</p>';
 				} finally {
 					this.mdPreviewLoading = false;
 				}
+			},
+
+			addInlineImages(fileList) {
+				const allowed = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+				const ta = document.getElementById('body_markdown');
+				const snippets = [];
+				let rejected = 0;
+
+				Array.from(fileList || []).forEach(file => {
+					if (!allowed.has(file.type)) {
+						rejected++;
+						return;
+					}
+					this.inlineImageSeq++;
+					const cid = 'img-' + this.inlineImageSeq;
+					let name = file.name || ('image-' + this.inlineImageSeq + '.' + (file.type.split('/')[1] || 'png'));
+					let uploadFile = file;
+					if (!file.name) {
+						try {
+							uploadFile = new File([file], name, { type: file.type });
+						} catch (_) {}
+					}
+					const alt = name.replace(/\.[^.]+$/, '').replace(/[\[\]]/g, '').trim() || 'image';
+					const url = URL.createObjectURL(uploadFile);
+					this.inlineImages.push({ cid, file: uploadFile, name, url });
+					snippets.push('![' + alt + '](cid:' + cid + ')');
+				});
+
+				if (rejected > 0) {
+					emitToast('Only PNG, JPEG, GIF, and WebP images can be embedded inline.', 'error');
+				}
+				if (snippets.length === 0) return;
+
+				this.syncInlineImages();
+				this.mdTab = 'write';
+
+				if (ta) {
+					const start = ta.selectionStart ?? ta.value.length;
+					const end = ta.selectionEnd ?? ta.value.length;
+					const needsLeading = start > 0 && ta.value[start - 1] !== '\n';
+					const text = (needsLeading ? '\n' : '') + snippets.join('\n') + '\n';
+					ta.setRangeText(text, start, end, 'end');
+					ta.focus();
+					ta.dispatchEvent(new Event('input', { bubbles: true }));
+				}
+			},
+
+			removeInlineImage(cid) {
+				const idx = this.inlineImages.findIndex(i => i.cid === cid);
+				if (idx === -1) return;
+				const [removed] = this.inlineImages.splice(idx, 1);
+				if (removed && removed.url) {
+					URL.revokeObjectURL(removed.url);
+				}
+				this.syncInlineImages();
+				const ta = document.getElementById('body_markdown');
+				if (ta) {
+					const escapedCid = cid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+					const re = new RegExp('!\\[[^\\]]*\\]\\(cid:' + escapedCid + '\\)\\n?', 'g');
+					const next = ta.value.replace(re, '');
+					if (next !== ta.value) {
+						ta.value = next;
+						ta.dispatchEvent(new Event('input', { bubbles: true }));
+					}
+				}
+				if (this.mdTab === 'preview') {
+					this.showMarkdownPreview();
+				}
+			},
+
+			syncInlineImages() {
+				if (!this.$refs.inlineImageInput) return;
+				const dt = new DataTransfer();
+				this.inlineImages.forEach(img => dt.items.add(img.file));
+				this.$refs.inlineImageInput.files = dt.files;
+			},
+
+			mdPaste(evt) {
+				const items = evt.clipboardData && evt.clipboardData.items;
+				if (!items) return;
+				const imageFiles = [];
+				for (let i = 0; i < items.length; i++) {
+					if (items[i].kind === 'file' && items[i].type.startsWith('image/')) {
+						const f = items[i].getAsFile();
+						if (f) imageFiles.push(f);
+					}
+				}
+				if (imageFiles.length > 0) {
+					evt.preventDefault();
+					this.addInlineImages(imageFiles);
+				}
+			},
+
+			mdDrop(evt) {
+				this.mdDragging = false;
+				const files = evt.dataTransfer && evt.dataTransfer.files;
+				if (!files || files.length === 0) return;
+				this.addInlineImages(files);
 			},
 
 			mdWrap(before, after, placeholder) {

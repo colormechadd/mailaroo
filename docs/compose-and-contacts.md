@@ -32,7 +32,7 @@ Switch between three writing formats above the message input — MAILAROO rememb
 
 When you send a **Markdown** email, MAILAROO builds a standard `multipart/alternative` message containing both your readable Markdown as `text/plain` and inline-styled HTML as `text/html`, so it renders cleanly across both rich and plain-text email clients. Saved Markdown drafts preserve your raw Markdown source so you can pick up editing right where you left off.
 
-Supported Markdown syntax includes headings (`#`), **bold**, *italic*, ~~strikethrough~~, blockquotes (`>`, with automatic continuation when pressing Enter), ordered and unordered lists, checklists (`- [ ]` / `- [x]`), dividers (`---`), tables, and `[links](https://...)`. Single line breaks inside paragraphs are preserved as line breaks so signatures format naturally.
+Supported Markdown syntax includes headings (`#`), **bold**, *italic*, ~~strikethrough~~, blockquotes (`>`, with automatic continuation when pressing Enter), ordered and unordered lists, checklists (`- [ ]` / `- [x]`), dividers (`---`), tables, `[links](https://...)`, and **embedded images** — either by clicking **Image**, pasting/dropping PNG, JPEG, GIF, or WebP images directly into the editor (sent as inline `cid:` MIME attachments), or referencing external URLs with `![alt](https://...)`. Single line breaks inside paragraphs are preserved as line breaks so signatures format naturally.
 
 ### Choosing a Sending Address
 

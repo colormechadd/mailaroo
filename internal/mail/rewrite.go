@@ -258,3 +258,36 @@ func setAttr(n *html.Node, key, val string) {
 	}
 	n.Attr = append(n.Attr, html.Attribute{Key: key, Val: val})
 }
+
+// resolveCIDImages replaces <img src="cid:..."> attributes with data URIs for
+// any Content-ID present in cidMap (keys are lowercase, without angle brackets).
+// Unmatched cid: references are left unchanged.
+func resolveCIDImages(body string, cidMap map[string]string) string {
+	if len(cidMap) == 0 || !strings.Contains(strings.ToLower(body), "cid:") {
+		return body
+	}
+	doc, err := html.Parse(strings.NewReader(body))
+	if err != nil {
+		return body
+	}
+	walkCIDImages(doc, cidMap)
+	var buf bytes.Buffer
+	html.Render(&buf, doc)
+	return buf.String()
+}
+
+func walkCIDImages(n *html.Node, cidMap map[string]string) {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.ElementNode && c.Data == "img" {
+			for i, a := range c.Attr {
+				if a.Key == "src" && strings.HasPrefix(strings.ToLower(a.Val), "cid:") {
+					id := strings.ToLower(strings.Trim(strings.TrimSpace(a.Val[4:]), "<>"))
+					if dataURI, ok := cidMap[id]; ok {
+						c.Attr[i].Val = dataURI
+					}
+				}
+			}
+		}
+		walkCIDImages(c, cidMap)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"log/slog"
@@ -351,6 +352,10 @@ func (s *Service) FetchBody(ctx context.Context, email *models.Email) (htmlConte
 	}
 	defer mr.Close()
 
+	var rawHTML string
+	cidMap := make(map[string]string)
+	const maxInlineImageBytes = 10 << 20
+
 	for {
 		p, err := mr.NextPart()
 		if err != nil {
@@ -358,31 +363,57 @@ func (s *Service) FetchBody(ctx context.Context, email *models.Email) (htmlConte
 		}
 
 		var ct string
+		var cid string
 		switch h := p.Header.(type) {
 		case *gomail.InlineHeader:
 			ct, _, _ = h.ContentType()
+			cid = h.Get("Content-ID")
 		case *gomail.AttachmentHeader:
 			ct, _, _ = h.ContentType()
+			cid = h.Get("Content-ID")
 		}
 
-		if ct == "text/html" && htmlContent == "" {
+		if ct == "text/html" && rawHTML == "" {
 			b, _ := io.ReadAll(p.Body)
-			htmlContent = s.policy.Sanitize(string(b))
-			if s.signURL != nil {
-				htmlContent = rewriteForPrivacy(htmlContent, s.signURL)
-			}
-			htmlContent = rewriteLinksForDisplay(htmlContent)
+			rawHTML = string(b)
+			continue
 		}
 		if ct == "text/plain" && plainContent == "" {
 			b, _ := io.ReadAll(p.Body)
 			plainContent = string(b)
+			continue
 		}
-
-		if htmlContent != "" && plainContent != "" {
-			break
+		if cid != "" && isSafeInlineImageMIME(ct) {
+			normID := strings.ToLower(strings.Trim(strings.TrimSpace(cid), "<>"))
+			if normID != "" {
+				b, err := io.ReadAll(io.LimitReader(p.Body, maxInlineImageBytes+1))
+				if err == nil && len(b) > 0 && len(b) <= maxInlineImageBytes {
+					cidMap[normID] = "data:" + strings.ToLower(ct) + ";base64," + base64.StdEncoding.EncodeToString(b)
+				}
+			}
 		}
 	}
+
+	if rawHTML != "" {
+		htmlContent = s.policy.Sanitize(rawHTML)
+		if s.signURL != nil {
+			htmlContent = rewriteForPrivacy(htmlContent, s.signURL)
+		}
+		if len(cidMap) > 0 {
+			htmlContent = resolveCIDImages(htmlContent, cidMap)
+		}
+		htmlContent = rewriteLinksForDisplay(htmlContent)
+	}
 	return htmlContent, plainContent, nil
+}
+
+func isSafeInlineImageMIME(ct string) bool {
+	switch strings.ToLower(strings.TrimSpace(ct)) {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Service) FetchRaw(ctx context.Context, email *models.Email) ([]byte, error) {

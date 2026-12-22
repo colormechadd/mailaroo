@@ -286,6 +286,37 @@ func (s *Server) handleEmailSend(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	inlineFiles := r.MultipartForm.File["inline_images"]
+	inlineCIDs := r.MultipartForm.Value["inline_image_cids"]
+	senderDomain := "mailaroo.local"
+	if parts := strings.SplitN(sa.Address, "@", 2); len(parts) == 2 && parts[1] != "" {
+		senderDomain = parts[1]
+	}
+	for i, fileHeader := range inlineFiles {
+		if i >= len(inlineCIDs) {
+			break
+		}
+		localCID := strings.TrimSpace(inlineCIDs[i])
+		if localCID == "" || !strings.Contains(outMsg.HTMLBody, `src="cid:`+localCID+`"`) {
+			continue
+		}
+		vf, err := validateInlineImage(fileHeader)
+		if err != nil {
+			s.logger.Warn("inline image rejected", "filename", fileHeader.Filename, "error", err)
+			http.Error(w, fmt.Sprintf("Inline image %q rejected: %s", fileHeader.Filename, err.Error()), http.StatusBadRequest)
+			return
+		}
+		defer vf.content.Close()
+		wireCID := fmt.Sprintf("%s@%s", uuid.Must(uuid.NewV7()).String(), senderDomain)
+		outMsg.HTMLBody = strings.ReplaceAll(outMsg.HTMLBody, `src="cid:`+localCID+`"`, `src="cid:`+wireCID+`"`)
+		outMsg.InlineImages = append(outMsg.InlineImages, outbound.InlineImage{
+			ContentID:   wireCID,
+			Filename:    vf.header.Filename,
+			ContentType: vf.detectedMIME,
+			Content:     vf.content,
+		})
+	}
+
 	if s.Config.RateLimit.OutboundPerUserHour > 0 {
 		count, err := s.RateLimitDB.CountOutboundByUserHour(r.Context(), user.ID)
 		if err != nil {

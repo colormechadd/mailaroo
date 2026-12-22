@@ -11,11 +11,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/emersion/go-message"
 	"github.com/emersion/go-message/mail"
 	"github.com/google/uuid"
 )
 
 type Attachment struct {
+	Filename    string
+	ContentType string
+	Content     io.Reader
+}
+
+type InlineImage struct {
+	ContentID   string
 	Filename    string
 	ContentType string
 	Content     io.Reader
@@ -32,6 +40,7 @@ type Message struct {
 	HTMLBody        string
 	InReplyTo       string
 	References      string
+	InlineImages    []InlineImage
 	Attachments     []Attachment
 }
 
@@ -98,72 +107,78 @@ func (m *MTA) BuildMessage(msg Message) (rawBytes []byte, from string, recipient
 		h.Set("References", msg.References)
 	}
 
-	mw, err := mail.CreateWriter(&buf, h)
-	if err != nil {
-		return nil, "", nil, fmt.Errorf("failed to create mail writer: %w", err)
-	}
-
-	if msg.TextBody != "" && msg.HTMLBody != "" {
-		iw, err := mw.CreateInline()
-		if err != nil {
-			return nil, "", nil, fmt.Errorf("failed to create inline multipart: %w", err)
+	if len(msg.InlineImages) > 0 {
+		if err := writeMessageWithInlineImages(&buf, h, msg, m.logger); err != nil {
+			return nil, "", nil, err
 		}
-		var th mail.InlineHeader
-		th.Set("Content-Type", "text/plain; charset=utf-8")
-		tw, err := iw.CreatePart(th)
-		if err != nil {
-			return nil, "", nil, fmt.Errorf("failed to create text part: %w", err)
-		}
-		io.WriteString(tw, msg.TextBody)
-		tw.Close()
-
-		var hh mail.InlineHeader
-		hh.Set("Content-Type", "text/html; charset=utf-8")
-		hw, err := iw.CreatePart(hh)
-		if err != nil {
-			return nil, "", nil, fmt.Errorf("failed to create html part: %w", err)
-		}
-		io.WriteString(hw, msg.HTMLBody)
-		hw.Close()
-		iw.Close()
-	} else if msg.HTMLBody != "" {
-		var hh mail.InlineHeader
-		hh.Set("Content-Type", "text/html; charset=utf-8")
-		hw, err := mw.CreateSingleInline(hh)
-		if err != nil {
-			return nil, "", nil, fmt.Errorf("failed to create html part: %w", err)
-		}
-		io.WriteString(hw, msg.HTMLBody)
-		hw.Close()
 	} else {
-		var th mail.InlineHeader
-		th.Set("Content-Type", "text/plain; charset=utf-8")
-		tw, err := mw.CreateSingleInline(th)
+		mw, err := mail.CreateWriter(&buf, h)
 		if err != nil {
-			return nil, "", nil, fmt.Errorf("failed to create text part: %w", err)
+			return nil, "", nil, fmt.Errorf("failed to create mail writer: %w", err)
 		}
-		io.WriteString(tw, msg.TextBody)
-		tw.Close()
-	}
 
-	for _, att := range msg.Attachments {
-		var ah mail.AttachmentHeader
-		ah.SetFilename(att.Filename)
-		if att.ContentType != "" {
-			ah.Set("Content-Type", att.ContentType)
+		if msg.TextBody != "" && msg.HTMLBody != "" {
+			iw, err := mw.CreateInline()
+			if err != nil {
+				return nil, "", nil, fmt.Errorf("failed to create inline multipart: %w", err)
+			}
+			var th mail.InlineHeader
+			th.Set("Content-Type", "text/plain; charset=utf-8")
+			tw, err := iw.CreatePart(th)
+			if err != nil {
+				return nil, "", nil, fmt.Errorf("failed to create text part: %w", err)
+			}
+			io.WriteString(tw, msg.TextBody)
+			tw.Close()
+
+			var hh mail.InlineHeader
+			hh.Set("Content-Type", "text/html; charset=utf-8")
+			hw, err := iw.CreatePart(hh)
+			if err != nil {
+				return nil, "", nil, fmt.Errorf("failed to create html part: %w", err)
+			}
+			io.WriteString(hw, msg.HTMLBody)
+			hw.Close()
+			iw.Close()
+		} else if msg.HTMLBody != "" {
+			var hh mail.InlineHeader
+			hh.Set("Content-Type", "text/html; charset=utf-8")
+			hw, err := mw.CreateSingleInline(hh)
+			if err != nil {
+				return nil, "", nil, fmt.Errorf("failed to create html part: %w", err)
+			}
+			io.WriteString(hw, msg.HTMLBody)
+			hw.Close()
 		} else {
-			ah.Set("Content-Type", "application/octet-stream")
+			var th mail.InlineHeader
+			th.Set("Content-Type", "text/plain; charset=utf-8")
+			tw, err := mw.CreateSingleInline(th)
+			if err != nil {
+				return nil, "", nil, fmt.Errorf("failed to create text part: %w", err)
+			}
+			io.WriteString(tw, msg.TextBody)
+			tw.Close()
 		}
-		aw, err := mw.CreateAttachment(ah)
-		if err != nil {
-			m.logger.Error("failed to create attachment part", "filename", att.Filename, "error", err)
-			continue
-		}
-		io.Copy(aw, att.Content)
-		aw.Close()
-	}
 
-	mw.Close()
+		for _, att := range msg.Attachments {
+			var ah mail.AttachmentHeader
+			ah.SetFilename(att.Filename)
+			if att.ContentType != "" {
+				ah.Set("Content-Type", att.ContentType)
+			} else {
+				ah.Set("Content-Type", "application/octet-stream")
+			}
+			aw, err := mw.CreateAttachment(ah)
+			if err != nil {
+				m.logger.Error("failed to create attachment part", "filename", att.Filename, "error", err)
+				continue
+			}
+			io.Copy(aw, att.Content)
+			aw.Close()
+		}
+
+		mw.Close()
+	}
 
 	raw := buf.Bytes()
 
@@ -187,6 +202,124 @@ func (m *MTA) BuildMessage(msg Message) (rawBytes []byte, from string, recipient
 	allRecipients = append(allRecipients, msg.Bcc...)
 
 	return raw, msg.From, allRecipients, nil
+}
+
+// writeMessageWithInlineImages builds an RFC 2387 MIME structure:
+//
+//	multipart/mixed
+//	├── multipart/related
+//	│   ├── multipart/alternative (text/plain + text/html) or single text part
+//	│   └── inline images (Content-Disposition: inline, Content-ID: <...>)
+//	└── regular attachments (Content-Disposition: attachment)
+func writeMessageWithInlineImages(buf *bytes.Buffer, h mail.Header, msg Message, logger *slog.Logger) error {
+	topHeader := h.Copy()
+	topHeader.Set("Content-Type", "multipart/mixed")
+
+	mixedWriter, err := message.CreateWriter(buf, topHeader.Header)
+	if err != nil {
+		return fmt.Errorf("failed to create mixed writer: %w", err)
+	}
+
+	var relHeader message.Header
+	relHeader.SetContentType("multipart/related", map[string]string{"type": "multipart/alternative"})
+	relWriter, err := mixedWriter.CreatePart(relHeader)
+	if err != nil {
+		return fmt.Errorf("failed to create related writer: %w", err)
+	}
+
+	if msg.TextBody != "" && msg.HTMLBody != "" {
+		var altHeader message.Header
+		altHeader.Set("Content-Type", "multipart/alternative")
+		altWriter, err := relWriter.CreatePart(altHeader)
+		if err != nil {
+			return fmt.Errorf("failed to create alternative writer: %w", err)
+		}
+
+		if err := writeTextPart(altWriter, "text/plain; charset=utf-8", msg.TextBody); err != nil {
+			return err
+		}
+		if err := writeTextPart(altWriter, "text/html; charset=utf-8", msg.HTMLBody); err != nil {
+			return err
+		}
+		if err := altWriter.Close(); err != nil {
+			return err
+		}
+	} else if msg.HTMLBody != "" {
+		if err := writeTextPart(relWriter, "text/html; charset=utf-8", msg.HTMLBody); err != nil {
+			return err
+		}
+	} else {
+		if err := writeTextPart(relWriter, "text/plain; charset=utf-8", msg.TextBody); err != nil {
+			return err
+		}
+	}
+
+	for _, img := range msg.InlineImages {
+		var ih message.Header
+		ct := img.ContentType
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		if img.Filename != "" {
+			ih.SetContentType(ct, map[string]string{"name": img.Filename})
+			ih.SetContentDisposition("inline", map[string]string{"filename": img.Filename})
+		} else {
+			ih.Set("Content-Type", ct)
+			ih.Set("Content-Disposition", "inline")
+		}
+		ih.Set("Content-Transfer-Encoding", "base64")
+		cid := strings.Trim(strings.TrimSpace(img.ContentID), "<>")
+		if cid != "" {
+			ih.Set("Content-ID", "<"+cid+">")
+		}
+		iw, err := relWriter.CreatePart(ih)
+		if err != nil {
+			logger.Error("failed to create inline image part", "filename", img.Filename, "error", err)
+			continue
+		}
+		_, _ = io.Copy(iw, img.Content)
+		iw.Close()
+	}
+
+	if err := relWriter.Close(); err != nil {
+		return err
+	}
+
+	for _, att := range msg.Attachments {
+		var ah message.Header
+		ct := att.ContentType
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		ah.Set("Content-Type", ct)
+		ah.SetContentDisposition("attachment", map[string]string{"filename": att.Filename})
+		ah.Set("Content-Transfer-Encoding", "base64")
+		aw, err := mixedWriter.CreatePart(ah)
+		if err != nil {
+			logger.Error("failed to create attachment part", "filename", att.Filename, "error", err)
+			continue
+		}
+		_, _ = io.Copy(aw, att.Content)
+		aw.Close()
+	}
+
+	return mixedWriter.Close()
+}
+
+func writeTextPart(w *message.Writer, contentType, body string) error {
+	var th message.Header
+	th.Set("Content-Type", contentType)
+	th.Set("Content-Disposition", "inline")
+	th.Set("Content-Transfer-Encoding", "quoted-printable")
+	pw, err := w.CreatePart(th)
+	if err != nil {
+		return fmt.Errorf("failed to create %s part: %w", contentType, err)
+	}
+	if _, err := io.WriteString(pw, body); err != nil {
+		pw.Close()
+		return err
+	}
+	return pw.Close()
 }
 
 func (m *MTA) SendMessage(msg Message) ([]byte, error) {

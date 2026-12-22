@@ -261,3 +261,79 @@ func TestMarkdownEmailSendSendsBothPlainAndHTML(t *testing.T) {
 	assert.Contains(t, sender.lastMsg.HTMLBody, `href="https://example.com"`)
 	assert.Len(t, stubDB.enqueued, 1)
 }
+
+func TestMarkdownEmailSendInlineImages(t *testing.T) {
+	// Valid 1x1 transparent PNG
+	validPNG, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=")
+	require.NoError(t, err)
+
+	t.Run("attaches referenced inline PNG and skips unreferenced image", func(t *testing.T) {
+		srv, stubDB, sender, _ := newComposeTestServer(t)
+
+		var bodyBuf bytes.Buffer
+		writer := multipart.NewWriter(&bodyBuf)
+		require.NoError(t, writer.WriteField("from_id", stubDB.sendingAddr.ID.String()))
+		require.NoError(t, writer.WriteField("to", "bob@example.com"))
+		require.NoError(t, writer.WriteField("subject", "Photo"))
+		require.NoError(t, writer.WriteField("body_mode", "markdown"))
+		require.NoError(t, writer.WriteField("body_markdown", "Here is the photo:\n\n![Vacation](cid:img-1)"))
+
+		// Referenced inline image
+		require.NoError(t, writer.WriteField("inline_image_cids", "img-1"))
+		part1, err := writer.CreateFormFile("inline_images", "vacation.png")
+		require.NoError(t, err)
+		_, err = part1.Write(validPNG)
+		require.NoError(t, err)
+
+		// Unreferenced inline image (user removed it from markdown before sending)
+		require.NoError(t, writer.WriteField("inline_image_cids", "img-2"))
+		part2, err := writer.CreateFormFile("inline_images", "unused.png")
+		require.NoError(t, err)
+		_, err = part2.Write(validPNG)
+		require.NoError(t, err)
+
+		require.NoError(t, writer.Close())
+
+		req := httptest.NewRequest(http.MethodPost, "/send", &bodyBuf)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		req = req.WithContext(context.WithValue(req.Context(), ctxKeyUser, stubDB.user))
+		rr := httptest.NewRecorder()
+
+		srv.handleEmailSend(rr, req)
+		require.Equal(t, http.StatusSeeOther, rr.Code)
+
+		require.Len(t, sender.lastMsg.InlineImages, 1)
+		img := sender.lastMsg.InlineImages[0]
+		assert.Equal(t, "vacation.png", img.Filename)
+		assert.Equal(t, "image/png", img.ContentType)
+		assert.True(t, strings.HasSuffix(img.ContentID, "@example.com"))
+		assert.Contains(t, sender.lastMsg.HTMLBody, `src="cid:`+img.ContentID+`"`)
+		assert.NotContains(t, sender.lastMsg.HTMLBody, `src="cid:img-1"`)
+	})
+
+	t.Run("rejects dangerous SVG uploaded as inline image", func(t *testing.T) {
+		srv, stubDB, _, _ := newComposeTestServer(t)
+
+		var bodyBuf bytes.Buffer
+		writer := multipart.NewWriter(&bodyBuf)
+		require.NoError(t, writer.WriteField("from_id", stubDB.sendingAddr.ID.String()))
+		require.NoError(t, writer.WriteField("to", "bob@example.com"))
+		require.NoError(t, writer.WriteField("subject", "Bad Image"))
+		require.NoError(t, writer.WriteField("body_mode", "markdown"))
+		require.NoError(t, writer.WriteField("body_markdown", "![xss](cid:img-1)"))
+		require.NoError(t, writer.WriteField("inline_image_cids", "img-1"))
+		part, err := writer.CreateFormFile("inline_images", "bad.svg")
+		require.NoError(t, err)
+		_, err = part.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`))
+		require.NoError(t, err)
+		require.NoError(t, writer.Close())
+
+		req := httptest.NewRequest(http.MethodPost, "/send", &bodyBuf)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		req = req.WithContext(context.WithValue(req.Context(), ctxKeyUser, stubDB.user))
+		rr := httptest.NewRecorder()
+
+		srv.handleEmailSend(rr, req)
+		assert.Equal(t, http.StatusBadRequest, rr.Code)
+	})
+}

@@ -116,6 +116,25 @@ func validateAttachment(fileHeader *multipart.FileHeader) (*validatedFile, error
 	return vf, nil
 }
 
+var allowedInlineImageMIMEs = map[string]bool{
+	"image/jpeg": true,
+	"image/png":  true,
+	"image/gif":  true,
+	"image/webp": true,
+}
+
+func validateInlineImage(fileHeader *multipart.FileHeader) (*validatedFile, error) {
+	vf, err := validateAttachment(fileHeader)
+	if err != nil {
+		return nil, err
+	}
+	if !allowedInlineImageMIMEs[vf.detectedMIME] {
+		vf.content.Close()
+		return nil, fmt.Errorf("file type %q is not supported for inline images (use PNG, JPEG, GIF, or WebP)", vf.detectedMIME)
+	}
+	return vf, nil
+}
+
 type multiReadCloser struct {
 	reader io.Reader
 	closer io.Closer

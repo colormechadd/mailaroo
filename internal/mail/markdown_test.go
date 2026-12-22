@@ -70,3 +70,33 @@ func TestRenderMarkdownToHTML(t *testing.T) {
 	assert.Contains(t, sanitized, "<table")
 	assert.Contains(t, sanitized, `href="https://example.com"`)
 }
+
+func TestRenderMarkdownImages(t *testing.T) {
+	md := strings.Join([]string{
+		"![Chart](https://example.com/chart.png)",
+		"![Photo](cid:img-1)",
+		"![Bad](javascript:alert(1))",
+		"![DataBlocked](data:image/svg+xml,<svg/>)",
+	}, "\n\n")
+
+	out := RenderMarkdownToHTML(md)
+	assert.Contains(t, out, `<img src="https://example.com/chart.png" alt="Chart"`)
+	assert.Contains(t, out, `<img src="cid:img-1" alt="Photo"`)
+	assert.NotContains(t, out, "javascript:")
+	assert.NotContains(t, out, "data:image/svg")
+
+	// Survives email sanitization policy
+	sanitized := newEmailPolicy().Sanitize(out)
+	assert.Contains(t, sanitized, `src="https://example.com/chart.png"`)
+	assert.Contains(t, sanitized, `src="cid:img-1"`)
+}
+
+func TestResolveCIDImages(t *testing.T) {
+	htmlIn := `<p><img src="cid:img-1@example.com" alt="ok"><img src="cid:missing@example.com" alt="miss"></p>`
+	cidMap := map[string]string{
+		"img-1@example.com": "data:image/png;base64,AAAA",
+	}
+	got := resolveCIDImages(htmlIn, cidMap)
+	assert.Contains(t, got, `src="data:image/png;base64,AAAA"`)
+	assert.Contains(t, got, `src="cid:missing@example.com"`)
+}

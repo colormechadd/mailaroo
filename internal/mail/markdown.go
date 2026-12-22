@@ -15,6 +15,7 @@ var (
 	mdTableSepRe    = regexp.MustCompile(`^\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$`)
 
 	mdInlineCodeRe   = regexp.MustCompile("`([^`\n]+)`")
+	mdInlineImgRe    = regexp.MustCompile(`!\[([^\]]*)\]\(([^)\s]+)\)`)
 	mdInlineLinkRe   = regexp.MustCompile(`\[([^\]]+)\]\(([^)\s]+)\)`)
 	mdInlineBoldRe   = regexp.MustCompile(`\*\*([^\*\n]+?)\*\*`)
 	mdInlineStrikeRe = regexp.MustCompile(`~~([^~\n]+?)~~`)
@@ -420,7 +421,19 @@ func renderEmailInline(text string) string {
 		return stash(`<code style="background-color:#f3f4f6;border:1px solid #e5e7eb;border-radius:4px;padding:1px 5px;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:12.5px;color:#6b21a8">` + html.EscapeString(inner) + `</code>`)
 	})
 
-	// 2. Links
+	// 2. Images ![alt](src) — must run before links [label](href)
+	s = mdInlineImgRe.ReplaceAllStringFunc(s, func(m string) string {
+		parts := mdInlineImgRe.FindStringSubmatch(m)
+		alt := strings.TrimSpace(parts[1])
+		src := strings.TrimSpace(parts[2])
+		if !isSafeEmailImageSrc(src) {
+			return stash(html.EscapeString(alt))
+		}
+		return stash(fmt.Sprintf(`<img src="%s" alt="%s" style="max-width:100%%;height:auto;border-radius:6px;display:block;margin:8px 0">`,
+			html.EscapeString(src), html.EscapeString(alt)))
+	})
+
+	// 3. Links
 	s = mdInlineLinkRe.ReplaceAllStringFunc(s, func(m string) string {
 		parts := mdInlineLinkRe.FindStringSubmatch(m)
 		label := applyEmailEmphasis(html.EscapeString(parts[1]))
@@ -462,4 +475,19 @@ func isSafeEmailHref(href string) bool {
 	return strings.HasPrefix(lower, "http://") ||
 		strings.HasPrefix(lower, "https://") ||
 		strings.HasPrefix(lower, "mailto:")
+}
+
+var safeCIDRe = regexp.MustCompile(`^[A-Za-z0-9._@+-]+$`)
+
+func isSafeEmailImageSrc(src string) bool {
+	trimmed := strings.TrimSpace(src)
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return true
+	}
+	if strings.HasPrefix(lower, "cid:") {
+		id := trimmed[4:]
+		return len(id) > 0 && len(id) <= 200 && safeCIDRe.MatchString(id)
+	}
+	return false
 }
