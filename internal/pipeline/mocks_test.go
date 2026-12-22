@@ -6,6 +6,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/colormechadd/mailaroo/internal/classifier"
 	"github.com/colormechadd/mailaroo/pkg/models"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
@@ -69,6 +70,20 @@ func (m *MockDB) UpdateOutboundJobFailed(ctx context.Context, id uuid.UUID, last
 	return args.Error(0)
 }
 
+func (m *MockDB) GetOutboundJobByID(ctx context.Context, id uuid.UUID) (*models.OutboundJob, error) {
+	args := m.Called(ctx, id)
+	v := args.Get(0)
+	if v == nil {
+		return nil, args.Error(1)
+	}
+	return v.(*models.OutboundJob), args.Error(1)
+}
+
+func (m *MockDB) InsertOutboundJobAttempt(ctx context.Context, jobID uuid.UUID, attemptNumber int, outcome string, serverResponse *string) error {
+	args := m.Called(ctx, jobID, attemptNumber, outcome, serverResponse)
+	return args.Error(0)
+}
+
 func (m *MockDB) GetMailboxUserIDs(ctx context.Context, mailboxID uuid.UUID) ([]uuid.UUID, error) {
 	args := m.Called(ctx, mailboxID)
 	return args.Get(0).([]uuid.UUID), args.Error(1)
@@ -129,4 +144,13 @@ func (m *MockStorage) Delete(ctx context.Context, key string) error {
 func (m *MockStorage) Exists(ctx context.Context, key string) (bool, error) {
 	args := m.Called(ctx, key)
 	return args.Bool(0), args.Error(1)
+}
+
+type MockClassifier struct {
+	mock.Mock
+}
+
+func (m *MockClassifier) Classify(ctx context.Context, input classifier.ClassifyInput) (classifier.Category, error) {
+	args := m.Called(ctx, input)
+	return args.Get(0).(classifier.Category), args.Error(1)
 }

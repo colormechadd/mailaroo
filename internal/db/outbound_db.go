@@ -159,6 +159,23 @@ func (db *DB) UpdateOutboundJobDeferred(ctx context.Context, id uuid.UUID, lastE
 	return err
 }
 
+func (db *DB) GetOutboundJobByID(ctx context.Context, id uuid.UUID) (*models.OutboundJob, error) {
+	var row outboundJobRow
+	err := db.GetContext(ctx, &row, `
+		SELECT id, email_id, from_address, recipients, raw_message, status, attempt_count, max_attempts, last_error, next_attempt_datetime, delivery_datetime
+		FROM outbound_job
+		WHERE id = $1
+	`, id)
+	if err != nil {
+		return nil, err
+	}
+	job, err := row.toModel()
+	if err != nil {
+		return nil, err
+	}
+	return &job, nil
+}
+
 func (db *DB) GetOutboundJobsByEmailID(ctx context.Context, emailID uuid.UUID) ([]models.OutboundJob, error) {
 	var rows []outboundJobRow
 	err := db.SelectContext(ctx, &rows, `

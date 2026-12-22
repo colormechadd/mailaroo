@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -180,14 +181,40 @@ func runServe() {
 	})
 
 	// Services
-	go runSmtp(ctx, smtpServers)
+	var smtpWG sync.WaitGroup
+	smtpWG.Add(1)
+	go func() {
+		defer smtpWG.Done()
+		runSmtp(ctx, smtpServers)
+	}()
+
 	go runOutboundQueue(ctx, database, mta)
 	go runRateLimitCleaner(ctx, database)
 	go runTrashPurge(ctx, database, store)
-	go runWebServer(ctx, cfg, webServer)
+
+	var webWG sync.WaitGroup
+	webWG.Add(1)
+	go func() {
+		defer webWG.Done()
+		runWebServer(ctx, cfg, webServer)
+	}()
 
 	<-ctx.Done()
 	slog.Info("Shutting down MAILAROO...")
+
+	// Wait for SMTP servers to stop accepting new mail and finish active transactions.
+	smtpWG.Wait()
+
+	// Drain in-flight async pipeline work (e.g. classify_email workers) before closing DB.
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer drainCancel()
+	if err := ingestionPipeline.Close(drainCtx); err != nil {
+		slog.Error("pipeline drain failed", "error", err)
+	}
+
+	// Wait for web server shutdown to finish before defer database.Close().
+	webWG.Wait()
+	slog.Info("MAILAROO shutdown complete")
 }
 
 func runSmtp(ctx context.Context, servers []*gosmtp.Server) {
@@ -200,8 +227,13 @@ func runSmtp(ctx context.Context, servers []*gosmtp.Server) {
 	}
 	<-ctx.Done()
 
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
 	for _, s := range servers {
-		s.Close()
+		if err := s.Shutdown(shutdownCtx); err != nil && err != gosmtp.ErrServerClosed {
+			log.Error("SMTP server graceful shutdown failed, closing", "addr", s.Addr, "error", err)
+			_ = s.Close()
+		}
 	}
 	log.Info("Stopped SMTP servers")
 

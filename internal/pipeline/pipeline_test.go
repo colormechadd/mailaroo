@@ -2,10 +2,14 @@ package pipeline
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/colormechadd/mailaroo/internal/classifier"
 	"github.com/colormechadd/mailaroo/internal/config"
 	"github.com/colormechadd/mailaroo/internal/mail"
 	"github.com/colormechadd/mailaroo/pkg/models"
@@ -129,8 +133,15 @@ func TestProcess_FailureLeavesQuarantined(t *testing.T) {
 	// We don't need to explicitly mock it if we use AssertExpectations
 
 	err := p.Process(ctx, ictx)
-	if err != nil {
-		t.Logf("Process returned expected error/rejection: %v", err)
+	if err == nil {
+		t.Fatalf("expected RejectError, got nil")
+	}
+	var re *RejectError
+	if !errors.As(err, &re) {
+		t.Fatalf("expected *RejectError, got %T: %v", err, err)
+	}
+	if re.Code != 550 {
+		t.Errorf("RejectError.Code = %d, want 550", re.Code)
 	}
 
 	mockDB.AssertExpectations(t)
@@ -158,7 +169,6 @@ func TestNewPipeline_StageDataOrder(t *testing.T) {
 		"strip_tracking_pixels",
 		"deliver",
 		"parse_dsn",
-		"classify_email",
 		"apply_filter_rules",
 		"finalize",
 		"notify",
@@ -287,4 +297,325 @@ func TestRunStep_UsesUUIDv7(t *testing.T) {
 		t.Errorf("step ID version = %d, want 7 (UUIDv7)", recordedID.Version())
 	}
 	mockDB.AssertExpectations(t)
+}
+
+func TestRunStageBuffered(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("buffers steps without touching DB", func(t *testing.T) {
+		mockDB := new(MockDB)
+		p := NewPipeline(&config.Config{}, mockDB, nil, nil, nil, nil, nil)
+		p.steps = []StepRegistration{
+			{
+				Name:  "step_one",
+				Stage: StageConnect,
+				Fn: func(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepStatus, any, error) {
+					return StatusPass, map[string]any{"ok": true}, nil
+				},
+			},
+			{
+				Name:  "step_two",
+				Stage: StageConnect,
+				Fn: func(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepStatus, any, error) {
+					return StatusSkipped, nil, nil
+				},
+			},
+		}
+
+		steps, err := p.RunStageBuffered(ctx, StageConnect, &IngestionContext{})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(steps) != 2 {
+			t.Fatalf("expected 2 buffered steps, got %d", len(steps))
+		}
+		if steps[0].StepName != "step_one" || steps[0].Status != string(StatusPass) {
+			t.Errorf("unexpected step[0]: %+v", steps[0])
+		}
+		if steps[1].StepName != "step_two" || steps[1].Status != string(StatusSkipped) {
+			t.Errorf("unexpected step[1]: %+v", steps[1])
+		}
+		// No DB calls should have been made
+		if len(mockDB.Calls) != 0 {
+			t.Errorf("expected zero DB calls, got %d: %+v", len(mockDB.Calls), mockDB.Calls)
+		}
+	})
+
+	t.Run("returns default 550 RejectError on StatusFail without stepErr", func(t *testing.T) {
+		mockDB := new(MockDB)
+		p := NewPipeline(&config.Config{}, mockDB, nil, nil, nil, nil, nil)
+		p.steps = []StepRegistration{
+			{
+				Name:  "block_step",
+				Stage: StageRcptTo,
+				Fn: func(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepStatus, any, error) {
+					return StatusFail, map[string]any{"blocked": true}, nil
+				},
+			},
+			{
+				Name:  "should_not_run",
+				Stage: StageRcptTo,
+				Fn: func(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepStatus, any, error) {
+					t.Error("subsequent step should not run after StatusFail")
+					return StatusPass, nil, nil
+				},
+			},
+		}
+
+		steps, err := p.RunStageBuffered(ctx, StageRcptTo, &IngestionContext{})
+		if err == nil {
+			t.Fatalf("expected error, got nil")
+		}
+		var re *RejectError
+		if !errors.As(err, &re) {
+			t.Fatalf("expected *RejectError, got %T: %v", err, err)
+		}
+		if re.Code != 550 {
+			t.Errorf("RejectError.Code = %d, want 550", re.Code)
+		}
+		if len(steps) != 1 || steps[0].StepName != "block_step" || steps[0].Status != string(StatusFail) {
+			t.Errorf("unexpected steps: %+v", steps)
+		}
+		if len(mockDB.Calls) != 0 {
+			t.Errorf("expected zero DB calls, got %d", len(mockDB.Calls))
+		}
+	})
+
+	t.Run("returns custom RejectError on StatusFail and 451 on StatusError", func(t *testing.T) {
+		mockDB := new(MockDB)
+		p := NewPipeline(&config.Config{}, mockDB, nil, nil, nil, nil, nil)
+		p.steps = []StepRegistration{
+			{
+				Name:  "rate_limit",
+				Stage: StageConnect,
+				Fn: func(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepStatus, any, error) {
+					return StatusFail, nil, &RejectError{Code: 421, Message: "too fast"}
+				},
+			},
+			{
+				Name:  "temp_err",
+				Stage: StageMailFrom,
+				Fn: func(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepStatus, any, error) {
+					return StatusError, nil, nil
+				},
+			},
+		}
+
+		_, err := p.RunStageBuffered(ctx, StageConnect, &IngestionContext{})
+		var re *RejectError
+		if !errors.As(err, &re) || re.Code != 421 || re.Message != "too fast" {
+			t.Fatalf("expected 421 RejectError, got %v", err)
+		}
+
+		_, err = p.RunStageBuffered(ctx, StageMailFrom, &IngestionContext{})
+		var re2 *RejectError
+		if !errors.As(err, &re2) || re2.Code != 451 {
+			t.Fatalf("expected 451 RejectError, got %v", err)
+		}
+	})
+}
+
+func TestProcess_PersistsPreDataStepsAndMessageID(t *testing.T) {
+	ctx := context.Background()
+	mockDB := new(MockDB)
+	p := NewPipeline(&config.Config{}, mockDB, nil, nil, nil, nil, nil)
+	p.steps = []StepRegistration{
+		{
+			Name:  "data_step",
+			Stage: StageData,
+			Fn: func(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepStatus, any, error) {
+				return StatusPass, map[string]any{"ok": true}, nil
+			},
+		},
+	}
+
+	var recordedIngestion *models.Ingestion
+	var recordedSteps []*models.IngestionStep
+
+	mockDB.On("CreateIngestion", mock.Anything, mock.AnythingOfType("*models.Ingestion")).Run(func(args mock.Arguments) {
+		ing := args.Get(1).(*models.Ingestion)
+		cp := *ing
+		recordedIngestion = &cp
+	}).Return(nil).Once()
+
+	mockDB.On("CreateIngestionStep", mock.Anything, mock.AnythingOfType("*models.IngestionStep")).Run(func(args mock.Arguments) {
+		st := args.Get(1).(*models.IngestionStep)
+		cp := *st
+		recordedSteps = append(recordedSteps, &cp)
+	}).Return(nil).Times(3)
+
+	mockDB.On("UpdateIngestionStatus", mock.Anything, mock.Anything, "accepted").Return(nil).Once()
+
+	ictx := &IngestionContext{
+		FromAddress: "alice@example.com",
+		ToAddresses: []string{"bob@example.com"},
+		RawMessage:  []byte("Message-ID: <msg-123@example.com>\r\nSubject: Hi\r\n\r\nBody"),
+		PreDataSteps: []models.IngestionStep{
+			{StepName: "ip_block", Status: string(StatusPass), Details: json.RawMessage(`{"blocked":false}`)},
+			{StepName: "from_address_block", Status: string(StatusPass), Details: json.RawMessage(`{"blocked":false}`)},
+		},
+	}
+
+	if err := p.Process(ctx, ictx); err != nil {
+		t.Fatalf("Process failed: %v", err)
+	}
+
+	if ictx.ID == uuid.Nil || ictx.ID.Version() != 7 {
+		t.Fatalf("expected UUIDv7 ingestion ID, got %v (v%d)", ictx.ID, ictx.ID.Version())
+	}
+	if recordedIngestion == nil || recordedIngestion.MessageID == nil || *recordedIngestion.MessageID != "<msg-123@example.com>" {
+		t.Fatalf("expected MessageID <msg-123@example.com>, got %+v", recordedIngestion)
+	}
+	if len(recordedSteps) != 3 {
+		t.Fatalf("expected 3 persisted steps, got %d", len(recordedSteps))
+	}
+	wantOrder := []string{"ip_block", "from_address_block", "data_step"}
+	for i, want := range wantOrder {
+		if recordedSteps[i].StepName != want {
+			t.Errorf("step[%d] = %q, want %q", i, recordedSteps[i].StepName, want)
+		}
+		if recordedSteps[i].IngestionID != ictx.ID {
+			t.Errorf("step[%d].IngestionID = %v, want %v", i, recordedSteps[i].IngestionID, ictx.ID)
+		}
+		if recordedSteps[i].ID.Version() != 7 {
+			t.Errorf("step[%d].ID version = %d, want 7", i, recordedSteps[i].ID.Version())
+		}
+	}
+
+	mockDB.AssertExpectations(t)
+}
+
+func TestProcess_StatusErrorReturnsTransientError(t *testing.T) {
+	ctx := context.Background()
+	mockDB := new(MockDB)
+	p := NewPipeline(&config.Config{}, mockDB, nil, nil, nil, nil, nil)
+	dbBoom := errors.New("disk full")
+	p.steps = []StepRegistration{
+		{
+			Name:  "deliver",
+			Stage: StageData,
+			Fn: func(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepStatus, any, error) {
+				return StatusError, nil, dbBoom
+			},
+		},
+	}
+
+	mockDB.On("CreateIngestion", mock.Anything, mock.Anything).Return(nil).Once()
+	mockDB.On("CreateIngestionStep", mock.Anything, mock.Anything).Return(nil).Once()
+	mockDB.On("UpdateIngestionStatus", mock.Anything, mock.Anything, "failed").Return(nil).Once()
+
+	err := p.Process(ctx, &IngestionContext{
+		ID:          uuid.Must(uuid.NewV7()),
+		FromAddress: "a@example.com",
+		ToAddresses: []string{"b@example.com"},
+	})
+	if err == nil {
+		t.Fatalf("expected error, got nil")
+	}
+	var re *RejectError
+	if errors.As(err, &re) {
+		t.Fatalf("expected non-RejectError transient error, got *RejectError: %v", re)
+	}
+	if !errors.Is(err, dbBoom) {
+		t.Errorf("expected wrapped error %v, got %v", dbBoom, err)
+	}
+	mockDB.AssertExpectations(t)
+}
+
+func TestProcess_AsyncClassifyWorkerPoolAndClose(t *testing.T) {
+	ctx := context.Background()
+	mockDB := new(MockDB)
+	mockCls := new(MockClassifier)
+
+	p := NewPipeline(&config.Config{}, mockDB, nil, nil, nil, nil, mockCls)
+	p.steps = []StepRegistration{
+		{
+			Name:  "deliver",
+			Stage: StageData,
+			Fn: func(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepStatus, any, error) {
+				return StatusPass, nil, nil
+			},
+		},
+	}
+
+	const count = 8
+	var mu sync.Mutex
+	classifiedSteps := make(map[uuid.UUID]string)
+	classifiedEmails := make(map[uuid.UUID]models.Category)
+
+	mockDB.On("CreateIngestion", mock.Anything, mock.Anything).Return(nil).Times(count)
+	mockDB.On("UpdateIngestionStatus", mock.Anything, mock.Anything, "accepted").Return(nil).Times(count)
+	mockDB.On("CreateIngestionStep", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		step := args.Get(1).(*models.IngestionStep)
+		if step.StepName == "classify_email" {
+			mu.Lock()
+			classifiedSteps[step.IngestionID] = step.Status
+			mu.Unlock()
+		}
+	}).Return(nil).Times(count * 2) // deliver + classify_email per message
+
+	mockCls.On("Classify", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		time.Sleep(10 * time.Millisecond)
+	}).Return(classifier.Transactional, nil).Times(count)
+
+	mockDB.On("SetEmailCategory", mock.Anything, mock.Anything, classifier.Transactional).Run(func(args mock.Arguments) {
+		emailID := args.Get(1).(uuid.UUID)
+		cat := args.Get(2).(models.Category)
+		mu.Lock()
+		classifiedEmails[emailID] = cat
+		mu.Unlock()
+	}).Return(nil).Times(count)
+
+	ingestionIDs := make([]uuid.UUID, 0, count)
+	emailIDs := make([]uuid.UUID, 0, count)
+
+	var wg sync.WaitGroup
+	for range count {
+		ingID := uuid.Must(uuid.NewV7())
+		emailID := uuid.Must(uuid.NewV7())
+		ingestionIDs = append(ingestionIDs, ingID)
+		emailIDs = append(emailIDs, emailID)
+
+		wg.Add(1)
+		go func(iID, eID uuid.UUID) {
+			defer wg.Done()
+			err := p.Process(ctx, &IngestionContext{
+				ID:          iID,
+				EmailID:     eID,
+				FromAddress: "shop@example.com",
+				ToAddresses: []string{"user@example.com"},
+				RawMessage:  []byte("Subject: Order Confirmation\r\n\r\nYour order shipped."),
+			})
+			if err != nil {
+				t.Errorf("Process failed: %v", err)
+			}
+		}(ingID, emailID)
+	}
+	wg.Wait()
+
+	closeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := p.Close(closeCtx); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+
+	// Verify idempotent Close and safe enqueue after Close
+	if err := p.Close(closeCtx); err != nil {
+		t.Fatalf("second Close failed: %v", err)
+	}
+	p.enqueueClassify(classifyJob{ingestionID: uuid.Must(uuid.NewV7()), emailID: uuid.Must(uuid.NewV7())})
+
+	mu.Lock()
+	defer mu.Unlock()
+	for i, id := range ingestionIDs {
+		if status, ok := classifiedSteps[id]; !ok || status != string(StatusPass) {
+			t.Errorf("ingestion %v missing classify_email pass step (got %q, ok=%v)", id, status, ok)
+		}
+		if cat, ok := classifiedEmails[emailIDs[i]]; !ok || cat != classifier.Transactional {
+			t.Errorf("email %v missing category (got %q, ok=%v)", emailIDs[i], cat, ok)
+		}
+	}
+
+	mockDB.AssertExpectations(t)
+	mockCls.AssertExpectations(t)
 }

@@ -22,6 +22,8 @@ type PipelineDB interface {
 	CreateThread(ctx context.Context, thread *models.Thread) error
 	FindThreadIDByMessageIDs(ctx context.Context, mailboxID uuid.UUID, messageIDs []string) (uuid.UUID, error)
 	UpdateOutboundJobFailed(ctx context.Context, id uuid.UUID, lastError string) error
+	GetOutboundJobByID(ctx context.Context, id uuid.UUID) (*models.OutboundJob, error)
+	InsertOutboundJobAttempt(ctx context.Context, jobID uuid.UUID, attemptNumber int, outcome string, serverResponse *string) error
 	GetMailboxUserIDs(ctx context.Context, mailboxID uuid.UUID) ([]uuid.UUID, error)
 	GetActiveFilterRulesForMailbox(ctx context.Context, mailboxID uuid.UUID) ([]*models.FilterRule, error)
 	SetEmailFields(ctx context.Context, id uuid.UUID, isRead, isStar bool, status models.EmailStatus) error
@@ -32,8 +34,8 @@ type PipelineDB interface {
 
 func (db *DB) CreateIngestion(ctx context.Context, ingestion *models.Ingestion) error {
 	_, err := db.NamedExecContext(ctx, `
-		INSERT INTO ingestion (id, from_address, to_address, status)
-		VALUES (:id, :from_address, :to_address, :status)
+		INSERT INTO ingestion (id, message_id, from_address, to_address, status)
+		VALUES (:id, :message_id, :from_address, :to_address, :status)
 	`, ingestion)
 	return err
 }

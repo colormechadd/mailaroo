@@ -25,9 +25,12 @@ import (
 
 // RecipientInfo stores mapping details for a recipient
 type RecipientInfo struct {
-	Address   string
-	MailboxID uuid.UUID
-	MappingID uuid.UUID
+	Address     string
+	MailboxID   uuid.UUID
+	MappingID   uuid.UUID
+	RcptSteps   []models.IngestionStep
+	IsBounce    bool
+	BounceJobID uuid.UUID
 }
 
 // SMTPAuthDB provides user authentication and sending permission checks.
@@ -73,15 +76,10 @@ func (bkd *Backend) NewSession(c *gosmtp.Conn) (gosmtp.Session, error) {
 
 	parsedIP := net.ParseIP(remoteIP)
 
-	ingestionID := uuid.New()
-	ictx := &pipeline.IngestionContext{ID: ingestionID, RemoteIP: parsedIP}
-	if err := bkd.pipeline.NewIngestion(context.Background(), ictx); err != nil {
-		bkd.logger.Error("failed to create ingestion record", "error", err)
-		return nil, &gosmtp.SMTPError{Code: 421, Message: "Temporary failure"}
-	}
-
 	// Pipeline connect hooks (rate limiting, IP blocklist, DNSBL, etc.)
-	if err := bkd.pipeline.RunStage(context.Background(), pipeline.StageConnect, ictx); err != nil {
+	ictx := &pipeline.IngestionContext{RemoteIP: parsedIP}
+	connectSteps, err := bkd.pipeline.RunStageBuffered(context.Background(), pipeline.StageConnect, ictx)
+	if err != nil {
 		bkd.logger.Warn("smtp connection rejected by pipeline hook", "ip", remoteIP, "error", err)
 		var re *pipeline.RejectError
 		if errors.As(err, &re) {
@@ -93,17 +91,18 @@ func (bkd *Backend) NewSession(c *gosmtp.Conn) (gosmtp.Session, error) {
 	return &Session{
 		backend:      bkd,
 		remoteIP:     parsedIP,
-		ingestionID:  ingestionID,
+		connectSteps: connectSteps,
 	}, nil
 }
 
 // Session implements smtp.Session
 type Session struct {
-	backend     *Backend
-	remoteIP    net.IP
-	from        string
-	to          []RecipientInfo
-	ingestionID uuid.UUID
+	backend       *Backend
+	remoteIP      net.IP
+	from          string
+	to            []RecipientInfo
+	connectSteps  []models.IngestionStep
+	mailFromSteps []models.IngestionStep
 
 	// Auth state (for authenticated MTA relay)
 	authenticated bool
@@ -170,8 +169,9 @@ func (s *Session) Mail(from string, opts *gosmtp.MailOptions) error {
 	}
 
 	// Pipeline mail from hooks (e.g., sender domain validation)
-	ictx := &pipeline.IngestionContext{ID: s.ingestionID, RemoteIP: s.remoteIP, FromAddress: from}
-	if err := s.backend.pipeline.RunStage(context.Background(), pipeline.StageMailFrom, ictx); err != nil {
+	ictx := &pipeline.IngestionContext{RemoteIP: s.remoteIP, FromAddress: from}
+	mailSteps, err := s.backend.pipeline.RunStageBuffered(context.Background(), pipeline.StageMailFrom, ictx)
+	if err != nil {
 		s.backend.logger.Warn("smtp mail from rejected by pipeline hook", "from", from, "error", err)
 		var re *pipeline.RejectError
 		if errors.As(err, &re) {
@@ -181,6 +181,7 @@ func (s *Session) Mail(from string, opts *gosmtp.MailOptions) error {
 	}
 
 	s.from = from
+	s.mailFromSteps = mailSteps
 	return nil
 }
 
@@ -191,6 +192,19 @@ func (s *Session) Rcpt(to string, opts *gosmtp.RcptOptions) error {
 			Address: to,
 		})
 		return nil
+	}
+
+	// Dedicated bounce address handling (bounces+<jobID>@<domain>)
+	if jobID, ok := pipeline.ExtractBounceJobID(to); ok {
+		if _, err := s.backend.pipeline.LookupBounceJob(context.Background(), jobID, to); err == nil {
+			s.backend.logger.Info("bounce recipient accepted", "to", to, "job_id", jobID)
+			s.to = append(s.to, RecipientInfo{
+				Address:     to,
+				IsBounce:    true,
+				BounceJobID: jobID,
+			})
+			return nil
+		}
 	}
 
 	// Resolve the target mailbox
@@ -226,14 +240,14 @@ func (s *Session) Rcpt(to string, opts *gosmtp.RcptOptions) error {
 
 	// Pipeline rcpt to hooks (e.g., block rules, additional validation)
 	ictx := &pipeline.IngestionContext{
-		ID:               s.ingestionID,
 		RemoteIP:         s.remoteIP,
 		FromAddress:      s.from,
 		ToAddresses:      []string{to},
 		TargetMailboxID:  mb.ID,
 		AddressMappingID: mappingID,
 	}
-	if err := s.backend.pipeline.RunStage(context.Background(), pipeline.StageRcptTo, ictx); err != nil {
+	rcptSteps, err := s.backend.pipeline.RunStageBuffered(context.Background(), pipeline.StageRcptTo, ictx)
+	if err != nil {
 		s.backend.logger.Warn("smtp recipient rejected by pipeline hook", "to", to, "error", err)
 		var re *pipeline.RejectError
 		if errors.As(err, &re) {
@@ -251,6 +265,7 @@ func (s *Session) Rcpt(to string, opts *gosmtp.RcptOptions) error {
 		Address:   to,
 		MailboxID: mbID,
 		MappingID: mappingID,
+		RcptSteps: rcptSteps,
 	})
 	return nil
 }
@@ -311,30 +326,73 @@ func (s *Session) handleOutbound(data []byte) error {
 func (s *Session) handleInbound(data []byte) error {
 	s.backend.logger.Info("smtp data received, processing message", "from", s.from, "rcpt_count", len(s.to))
 
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	var (
+		deliveredCount int
+		rejectErr      *pipeline.RejectError
+		tempErr        error
+	)
+
 	for _, rcpt := range s.to {
-		ictx := &pipeline.IngestionContext{
-			ID:               uuid.New(),
-			EmailID:          uuid.New(),
-			RemoteIP:         s.remoteIP,
-			FromAddress:      s.from,
-			ToAddresses:      []string{rcpt.Address},
-			RawMessage:       data,
-			TargetMailboxID:  rcpt.MailboxID,
-			AddressMappingID: rcpt.MappingID,
+		preSteps := make([]models.IngestionStep, 0, len(s.connectSteps)+len(s.mailFromSteps)+len(rcpt.RcptSteps))
+		preSteps = append(preSteps, s.connectSteps...)
+		preSteps = append(preSteps, s.mailFromSteps...)
+		preSteps = append(preSteps, rcpt.RcptSteps...)
+
+		var err error
+		if rcpt.IsBounce {
+			s.backend.logger.Info("processing bounce DSN", "from", s.from, "to", rcpt.Address, "job_id", rcpt.BounceJobID)
+			err = s.backend.pipeline.ProcessBounce(ctx, rcpt.BounceJobID, s.from, rcpt.Address, data, preSteps)
+		} else {
+			ictx := &pipeline.IngestionContext{
+				ID:               uuid.Must(uuid.NewV7()),
+				EmailID:          uuid.Must(uuid.NewV7()),
+				RemoteIP:         s.remoteIP,
+				FromAddress:      s.from,
+				ToAddresses:      []string{rcpt.Address},
+				RawMessage:       data,
+				TargetMailboxID:  rcpt.MailboxID,
+				AddressMappingID: rcpt.MappingID,
+				PreDataSteps:     preSteps,
+			}
+
+			s.backend.logger.Info("processing ingestion", "ingestion_id", ictx.ID, "from", s.from, "to", rcpt.Address)
+			err = s.backend.pipeline.Process(ctx, ictx)
 		}
 
-		s.backend.logger.Info("queueing ingestion", "ingestion_id", ictx.ID, "from", s.from, "to", rcpt.Address)
-
-		go func(ctx *pipeline.IngestionContext) {
-			defer func() {
-				if r := recover(); r != nil {
-					s.backend.logger.Error("pipeline processing panicked", "ingestion_id", ctx.ID, "recover", r)
+		if err != nil {
+			var re *pipeline.RejectError
+			if errors.As(err, &re) {
+				s.backend.logger.Warn("pipeline rejected message", "from", s.from, "to", rcpt.Address, "code", re.Code, "error", re.Message)
+				if rejectErr == nil {
+					rejectErr = re
 				}
-			}()
-			if err := s.backend.pipeline.Process(context.Background(), ctx); err != nil {
-				s.backend.logger.Error("pipeline processing failed", "ingestion_id", ctx.ID, "error", err)
+			} else {
+				s.backend.logger.Error("pipeline processing failed", "from", s.from, "to", rcpt.Address, "error", err)
+				if tempErr == nil {
+					tempErr = err
+				}
 			}
-		}(ictx)
+			continue
+		}
+
+		deliveredCount++
+	}
+
+	if tempErr != nil {
+		return &gosmtp.SMTPError{
+			Code:         451,
+			EnhancedCode: gosmtp.EnhancedCode{4, 3, 0},
+			Message:      "Temporary failure, please try again later",
+		}
+	}
+	if deliveredCount == 0 && rejectErr != nil {
+		return &gosmtp.SMTPError{
+			Code:    rejectErr.Code,
+			Message: rejectErr.Message,
+		}
 	}
 
 	return nil
@@ -344,6 +402,7 @@ func (s *Session) Reset() {
 	s.backend.logger.Info("smtp session reset", "from", s.from)
 	s.from = ""
 	s.to = nil
+	s.mailFromSteps = nil
 }
 
 func (s *Session) Logout() error {
