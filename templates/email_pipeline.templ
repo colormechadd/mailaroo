@@ -1,92 +1,97 @@
 package templates
 
 import (
-	"github.com/colormechadd/mailaroo/pkg/models"
 	"fmt"
+	"strings"
+
+	"github.com/colormechadd/mailaroo/pkg/models"
 )
 
 templ EmailPipeline(email *models.Email, steps []models.IngestionStep) {
+	{{ summary := summarizePipelineSteps(steps) }}
 	<div class="flex-1 flex flex-col h-full bg-white overflow-hidden animate-in fade-in duration-300">
-		<header class="px-8 py-6 border-b border-purple-100 flex items-center justify-between">
-			<div class="flex items-center">
-				<button class="mr-4 text-purple-600 hover:text-purple-800 transition-colors cursor-pointer" hx-get={ "/email/" + email.ID.String() } hx-target="#main-content" hx-push-url="true" title="Back to email">
+		<header class="px-8 py-6 border-b border-purple-100 flex items-center justify-between gap-4">
+			<div class="flex items-center min-w-0">
+				<button class="mr-4 text-purple-600 hover:text-purple-800 transition-colors cursor-pointer shrink-0" hx-get={ "/email/" + email.ID.String() } hx-target="#main-content" hx-push-url="true" title="Back to email">
 					<svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
 						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
 					</svg>
 				</button>
-				<h1 class="text-xl font-bold text-gray-900 truncate">Validation Pipeline</h1>
+				<div class="min-w-0">
+					<h1 class="text-xl font-bold text-gray-900 truncate">Validation Pipeline</h1>
+					if email.Subject != "" {
+						<p class="text-xs text-gray-500 truncate mt-0.5">{ email.Subject }</p>
+					}
+				</div>
 			</div>
-			<button class="text-gray-400 hover:text-gray-600 transition-colors cursor-pointer p-2 hover:bg-gray-100 rounded-full" hx-get={ "/email/" + email.ID.String() } hx-target="#main-content" hx-push-url="true" title="Close">
+			<button class="text-gray-400 hover:text-gray-600 transition-colors cursor-pointer p-2 hover:bg-gray-100 rounded-full shrink-0" hx-get={ "/email/" + email.ID.String() } hx-target="#main-content" hx-push-url="true" title="Close">
 				<svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
 					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
 				</svg>
 			</button>
 		</header>
 
-		<div class="flex-1 overflow-y-auto p-8">
+		<div class="flex-1 overflow-y-auto p-6 sm:p-8 bg-gray-50/40">
 			<div class="max-w-3xl mx-auto space-y-6">
 				if len(steps) == 0 {
-					<div class="text-center py-12 text-gray-500 bg-gray-50 rounded-xl border-2 border-dashed border-gray-200">
+					<div class="text-center py-12 text-gray-500 bg-white rounded-xl border-2 border-dashed border-gray-200">
 						<p>No validation steps recorded for this email.</p>
 					</div>
 				} else {
-					<div class="relative">
-						<!-- Timeline line -->
-						<div class="absolute left-4 top-0 bottom-0 w-0.5 bg-purple-100"></div>
-						
-						<div class="space-y-8">
-							for _, step := range steps {
-								<div class="relative pl-12">
-									<!-- Timeline dot -->
-									<div class={ "absolute left-0 w-8 h-8 rounded-full border-4 border-white shadow-sm flex items-center justify-center",
-										templ.KV("bg-green-500", step.Status == "pass"),
-										templ.KV("bg-red-500", step.Status == "fail"),
-										templ.KV("bg-orange-500", step.Status == "quarantined"),
-										templ.KV("bg-yellow-500", step.Status == "error"),
-										templ.KV("bg-gray-400", step.Status != "pass" && step.Status != "fail" && step.Status != "quarantined" && step.Status != "error") }>
-
-										if step.Status == "pass" {
-											<svg class="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-												<path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7" />
-											</svg>
-										} else if step.Status == "fail" {
-											<svg class="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-												<path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M6 18L18 6M6 6l12 12" />
-											</svg>
-										} else if step.Status == "quarantined" {
-											<svg class="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-												<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-											</svg>
-										} else {
-											<span class="text-white text-xs font-bold">!</span>
-										}
-									</div>
-
-									<div class="bg-white border border-purple-100 rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow">
-										<div class="flex items-center justify-between mb-3">
-											<h3 class="font-bold text-gray-900 uppercase tracking-tight text-sm">{ step.StepName }</h3>
-											<div class="flex items-center space-x-3">
-												<span class={ "px-2 py-0.5 rounded text-[10px] font-bold uppercase",
-													templ.KV("bg-green-100 text-green-700", step.Status == "pass"),
-													templ.KV("bg-red-100 text-red-700", step.Status == "fail"),
-													templ.KV("bg-orange-100 text-orange-700", step.Status == "quarantined"),
-													templ.KV("bg-yellow-100 text-yellow-700", step.Status == "error"),
-													templ.KV("bg-gray-100 text-gray-700", step.Status != "pass" && step.Status != "fail" && step.Status != "quarantined" && step.Status != "error") }>
-													{ step.Status }
-												</span>
-												<span class="text-xs text-gray-400 font-mono">{ fmt.Sprintf("%dms", step.DurationMS) }</span>
-											</div>
-										</div>
-										
-										if len(step.Details) > 0 && string(step.Details) != "null" {
-											<div class="mt-2 bg-gray-50 rounded-lg p-3 overflow-x-auto border border-gray-100">
-												<pre class="text-[11px] font-mono text-gray-600 leading-tight">
-													{ string(step.Details) }
-												</pre>
-											</div>
-										}
-									</div>
+					<!-- Pipeline summary bar -->
+					<div class="bg-white border border-purple-100 rounded-xl p-5 shadow-sm">
+						<div class="flex flex-wrap items-center justify-between gap-4">
+							<div class="space-y-1 min-w-0">
+								<div class="flex items-center gap-2 text-xs text-gray-500">
+									<span class="font-medium text-gray-400 uppercase tracking-wider text-[10px]">From</span>
+									<span class="font-mono text-gray-700 truncate">{ email.FromAddress }</span>
 								</div>
+								<div class="flex items-center gap-2 text-xs text-gray-500">
+									<span class="font-medium text-gray-400 uppercase tracking-wider text-[10px]">Status</span>
+									<span class={ "px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide", emailStatusBadgeClass(string(email.Status)) }>
+										{ emailStatusLabel(string(email.Status)) }
+									</span>
+								</div>
+							</div>
+
+							<div class="flex flex-wrap items-center gap-2">
+								<div class="px-3 py-1.5 rounded-lg bg-green-50 border border-green-100 text-center">
+									<div class="text-sm font-bold text-green-700 leading-none">{ fmt.Sprintf("%d", summary.Passed) }</div>
+									<div class="text-[10px] font-medium text-green-600 uppercase mt-0.5">Passed</div>
+								</div>
+								if summary.Quarantined > 0 {
+									<div class="px-3 py-1.5 rounded-lg bg-orange-50 border border-orange-100 text-center">
+										<div class="text-sm font-bold text-orange-700 leading-none">{ fmt.Sprintf("%d", summary.Quarantined) }</div>
+										<div class="text-[10px] font-medium text-orange-600 uppercase mt-0.5">Quarantined</div>
+									</div>
+								}
+								if summary.Failed > 0 {
+									<div class="px-3 py-1.5 rounded-lg bg-red-50 border border-red-100 text-center">
+										<div class="text-sm font-bold text-red-700 leading-none">{ fmt.Sprintf("%d", summary.Failed) }</div>
+										<div class="text-[10px] font-medium text-red-600 uppercase mt-0.5">Failed</div>
+									</div>
+								}
+								if summary.Skipped > 0 {
+									<div class="px-3 py-1.5 rounded-lg bg-gray-50 border border-gray-200 text-center">
+										<div class="text-sm font-bold text-gray-600 leading-none">{ fmt.Sprintf("%d", summary.Skipped) }</div>
+										<div class="text-[10px] font-medium text-gray-500 uppercase mt-0.5">Skipped</div>
+									</div>
+								}
+								<div class="px-3 py-1.5 rounded-lg bg-purple-50 border border-purple-100 text-center">
+									<div class="text-sm font-bold text-purple-700 font-mono leading-none">{ formatDurationMS(summary.TotalDurationMS) }</div>
+									<div class="text-[10px] font-medium text-purple-600 uppercase mt-0.5">Total</div>
+								</div>
+							</div>
+						</div>
+					</div>
+
+					<!-- Steps timeline -->
+					<div class="relative">
+						<div class="absolute left-4 top-2 bottom-2 w-0.5 bg-purple-100"></div>
+
+						<div class="space-y-4">
+							for _, step := range steps {
+								@pipelineStepCard(step)
 							}
 						</div>
 					</div>
@@ -94,4 +99,610 @@ templ EmailPipeline(email *models.Email, steps []models.IngestionStep) {
 			</div>
 		</div>
 	</div>
+}
+
+templ pipelineStepCard(step models.IngestionStep) {
+	{{
+		meta := pipelineStepMeta(step.StepName)
+		hasRaw := hasJSONDetails(step.Details)
+		isMuted := step.Status == "skipped" || step.Status == "none"
+	}}
+	<div class="relative pl-12" x-data="{ showRaw: false }">
+		<!-- Timeline status badge -->
+		<div class={ "absolute left-0 top-4 w-8 h-8 rounded-full border-4 border-white shadow-sm flex items-center justify-center",
+			templ.KV("bg-green-500", step.Status == "pass"),
+			templ.KV("bg-red-500", step.Status == "fail"),
+			templ.KV("bg-orange-500", step.Status == "quarantined"),
+			templ.KV("bg-yellow-500", step.Status == "error" || step.Status == "neutral"),
+			templ.KV("bg-gray-300", isMuted),
+			templ.KV("bg-gray-400", step.Status != "pass" && step.Status != "fail" && step.Status != "quarantined" && step.Status != "error" && step.Status != "neutral" && !isMuted) }>
+			if step.Status == "pass" {
+				<svg class="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7" />
+				</svg>
+			} else if step.Status == "fail" {
+				<svg class="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M6 18L18 6M6 6l12 12" />
+				</svg>
+			} else if step.Status == "quarantined" {
+				<svg class="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+				</svg>
+			} else if isMuted {
+				<svg class="w-3.5 h-3.5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 12h14" />
+				</svg>
+			} else {
+				<span class="text-white text-xs font-bold">!</span>
+			}
+		</div>
+
+		<div class={ "bg-white border rounded-xl p-5 shadow-sm transition-shadow hover:shadow-md",
+			templ.KV("border-red-200", step.Status == "fail"),
+			templ.KV("border-orange-200", step.Status == "quarantined"),
+			templ.KV("border-yellow-200", step.Status == "error"),
+			templ.KV("border-gray-200/80 opacity-85", isMuted),
+			templ.KV("border-purple-100", step.Status != "fail" && step.Status != "quarantined" && step.Status != "error" && !isMuted) }>
+			<!-- Card header -->
+			<div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-gray-100">
+				<div class="flex items-center gap-2.5 min-w-0">
+					<h3 class="font-bold text-gray-900 text-sm tracking-tight truncate">{ meta.Title }</h3>
+					<span class={ "px-2 py-0.5 rounded-md border text-[10px] font-semibold uppercase tracking-wider shrink-0", stageBadgeClass(meta.Stage) }>
+						{ meta.Stage }
+					</span>
+				</div>
+				<div class="flex items-center gap-2 shrink-0">
+					<span class={ "px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide",
+						templ.KV("bg-green-100 text-green-700", step.Status == "pass"),
+						templ.KV("bg-red-100 text-red-700", step.Status == "fail"),
+						templ.KV("bg-orange-100 text-orange-700", step.Status == "quarantined"),
+						templ.KV("bg-yellow-100 text-yellow-700", step.Status == "error" || step.Status == "neutral"),
+						templ.KV("bg-gray-100 text-gray-600", step.Status != "pass" && step.Status != "fail" && step.Status != "quarantined" && step.Status != "error" && step.Status != "neutral") }>
+						{ step.Status }
+					</span>
+					<span class="text-xs text-gray-400 font-mono">{ formatDurationMS(step.DurationMS) }</span>
+					if hasRaw {
+						<button
+							type="button"
+							@click="showRaw = !showRaw"
+							class="text-[11px] font-mono px-1.5 py-0.5 rounded border border-gray-200 text-gray-400 hover:text-purple-700 hover:border-purple-200 hover:bg-purple-50 transition-colors cursor-pointer"
+							:class="showRaw ? 'bg-purple-50 text-purple-700 border-purple-200' : ''"
+							title="Toggle raw JSON"
+						>
+							{ "{}" }
+						</button>
+					}
+				</div>
+			</div>
+
+			<!-- Custom per-step body -->
+			<div class="mt-3">
+				@pipelineStepBody(step)
+			</div>
+
+			<!-- Optional raw JSON drawer -->
+			if hasRaw {
+				<div x-show="showRaw" x-cloak class="mt-3 pt-3 border-t border-dashed border-gray-200">
+					<div class="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-1.5">Raw JSON</div>
+					<div class="bg-gray-900 rounded-lg p-3 overflow-x-auto">
+						<pre class="text-[11px] font-mono text-green-300 leading-relaxed">{ prettyJSON(step.Details) }</pre>
+					</div>
+				</div>
+			}
+		</div>
+	</div>
+}
+
+templ pipelineStepBody(step models.IngestionStep) {
+	switch step.StepName {
+		case "ip_block", "check_ip_block":
+			@pipelineStepIPBlock(step)
+		case "ip_rate_limit", "check_rate_limit":
+			@pipelineStepRateLimit(step)
+		case "rbl", "validate_rbl":
+			@pipelineStepRBL(step)
+		case "from_address_block", "check_blocking_rules":
+			@pipelineStepFromBlock(step, false)
+		case "from_header_block", "check_header_blocking_rules":
+			@pipelineStepFromBlock(step, true)
+		case "validate_sender":
+			@pipelineStepValidateSender(step)
+		case "check_spam":
+			@pipelineStepCheckSpam(step)
+		case "strip_tracking_pixels":
+			@pipelineStepTrackingPixels(step)
+		case "deliver":
+			@pipelineStepDeliver(step)
+		case "parse_dsn":
+			@pipelineStepParseDSN(step)
+		case "apply_filter_rules":
+			@pipelineStepFilterRules(step)
+		case "finalize":
+			@pipelineStepFinalize(step)
+		case "notify":
+			@pipelineStepNotify(step)
+		case "classify_email":
+			@pipelineStepClassify(step)
+		default:
+			@pipelineStepFallback(step)
+	}
+}
+
+templ pipelineErrorBanner(msg string) {
+	<div class="flex items-start gap-2.5 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5 text-xs text-red-700">
+		<svg class="w-4 h-4 text-red-500 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+			<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+		</svg>
+		<span class="break-words">{ msg }</span>
+	</div>
+}
+
+templ pipelineStepIPBlock(step models.IngestionStep) {
+	{{ d := parseIPBlockDetails(step.Details) }}
+	if d.Error != "" {
+		@pipelineErrorBanner(d.Error)
+	} else if step.Status == "skipped" {
+		<p class="text-xs text-gray-500">Skipped for local or loopback connection.</p>
+	} else if d.Blocked {
+		<div class="flex flex-wrap items-center gap-2 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5 text-xs text-red-800">
+			<span class="font-semibold">Remote IP blocked</span>
+			if d.IP != "" {
+				<span class="font-mono bg-white px-2 py-0.5 rounded border border-red-200 text-red-700">{ d.IP }</span>
+			}
+		</div>
+	} else {
+		<div class="flex items-center gap-2 text-xs text-gray-600">
+			<span class="w-2 h-2 rounded-full bg-green-500 shrink-0"></span>
+			<span>Remote IP is not on the IP blocklist.</span>
+		</div>
+	}
+}
+
+templ pipelineStepRateLimit(step models.IngestionStep) {
+	{{ errMsg := parseGenericError(step.Details) }}
+	if errMsg != "" {
+		@pipelineErrorBanner(errMsg)
+	} else if step.Status == "skipped" {
+		<p class="text-xs text-gray-500">Skipped for local connection or rate limiting disabled.</p>
+	} else if step.Status == "fail" {
+		@pipelineErrorBanner("Connection rate limit exceeded for remote IP.")
+	} else {
+		<div class="flex items-center gap-2 text-xs text-gray-600">
+			<span class="w-2 h-2 rounded-full bg-green-500 shrink-0"></span>
+			<span>Remote IP is within connection rate limits.</span>
+		</div>
+	}
+}
+
+templ pipelineStepRBL(step models.IngestionStep) {
+	{{ d := parseRBLDetails(step.Details) }}
+	if d.Error != "" {
+		@pipelineErrorBanner(d.Error)
+	} else if step.Status == "skipped" {
+		<p class="text-xs text-gray-500">Skipped for non-public IP or no RBL servers configured.</p>
+	} else if len(d.Hits) > 0 {
+		<div class="space-y-2">
+			<p class="text-xs font-medium text-red-700">
+				{ fmt.Sprintf("Remote IP listed on %d DNS blocklist(s):", len(d.Hits)) }
+			</p>
+			<div class="flex flex-wrap gap-1.5">
+				for _, hit := range d.Hits {
+					<span class="inline-flex items-center px-2.5 py-1 rounded-md bg-red-50 border border-red-200 text-red-700 font-mono text-xs">
+						{ hit }
+					</span>
+				}
+			</div>
+		</div>
+	} else {
+		<div class="flex items-center gap-2 text-xs text-gray-600">
+			<span class="w-2 h-2 rounded-full bg-green-500 shrink-0"></span>
+			<span>Not listed on any configured DNS blocklists.</span>
+		</div>
+	}
+}
+
+templ pipelineStepFromBlock(step models.IngestionStep, isHeader bool) {
+	{{ d := parseBlockRuleDetails(step.Details) }}
+	if d.Error != "" {
+		@pipelineErrorBanner(d.Error)
+	} else if step.Status == "skipped" {
+		if isHeader {
+			<p class="text-xs text-gray-500">Skipped — header <code class="font-mono text-gray-600">From</code> matches the envelope sender.</p>
+		} else {
+			<p class="text-xs text-gray-500">Skipped.</p>
+		}
+	} else if d.Blocked {
+		<div class="bg-red-50 border border-red-200 rounded-lg p-3.5 space-y-2 text-xs">
+			<div class="font-semibold text-red-800">Blocked by mailbox sender rule</div>
+			<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+				if d.HeaderFrom != "" {
+					<div>
+						<div class="text-[10px] uppercase tracking-wider text-red-500 font-semibold">Header From</div>
+						<div class="font-mono text-red-900 break-all mt-0.5">{ d.HeaderFrom }</div>
+					</div>
+				}
+				if d.AddressPattern != "" {
+					<div>
+						<div class="text-[10px] uppercase tracking-wider text-red-500 font-semibold">Matched Pattern</div>
+						<div class="font-mono text-red-900 break-all mt-0.5">{ d.AddressPattern }</div>
+					</div>
+				}
+			</div>
+		</div>
+	} else {
+		<div class="flex flex-wrap items-center gap-2 text-xs text-gray-600">
+			<span class="w-2 h-2 rounded-full bg-green-500 shrink-0"></span>
+			if isHeader && d.HeaderFrom != "" {
+				<span>Header <code class="font-mono text-gray-700 bg-gray-100 px-1.5 py-0.5 rounded">{ d.HeaderFrom }</code> did not match any block rules.</span>
+			} else {
+				<span>Envelope sender did not match any mailbox block rules.</span>
+			}
+		</div>
+	}
+}
+
+templ pipelineStepValidateSender(step models.IngestionStep) {
+	{{
+		d := parseValidateSenderDetails(step.Details)
+		dkimSummary := dkimSummaryStatus(d.DKIM)
+	}}
+	if d.Error != "" {
+		@pipelineErrorBanner(d.Error)
+	} else {
+		<div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+			<!-- SPF card -->
+			<div class="rounded-lg border border-gray-200 bg-gray-50/70 p-3.5 flex flex-col justify-between gap-2">
+				<div class="flex items-center justify-between gap-2">
+					<span class="text-xs font-bold text-gray-800 tracking-wide">SPF</span>
+					if d.SPF != nil {
+						<span class={ "px-2 py-0.5 rounded-full text-[10px] font-bold uppercase", authResultBadgeClass(d.SPF.Result) }>
+							{ d.SPF.Result }
+						</span>
+					} else {
+						<span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-gray-100 text-gray-500">none</span>
+					}
+				</div>
+				if d.SPF != nil && d.SPF.Explanation != "" {
+					<p class="text-[11px] text-gray-600 break-words leading-snug">{ d.SPF.Explanation }</p>
+				} else if d.SPF != nil && d.SPF.Error != "" {
+					<p class="text-[11px] text-red-600 break-words leading-snug">{ d.SPF.Error }</p>
+				} else {
+					<p class="text-[11px] text-gray-400">Envelope IP authorization</p>
+				}
+			</div>
+
+			<!-- DKIM card -->
+			<div class="rounded-lg border border-gray-200 bg-gray-50/70 p-3.5 flex flex-col justify-between gap-2">
+				<div class="flex items-center justify-between gap-2">
+					<span class="text-xs font-bold text-gray-800 tracking-wide">DKIM</span>
+					<span class={ "px-2 py-0.5 rounded-full text-[10px] font-bold uppercase", authResultBadgeClass(dkimSummary) }>
+						{ dkimSummary }
+					</span>
+				</div>
+				if len(d.DKIM) == 0 {
+					<p class="text-[11px] text-gray-400">No DKIM signatures present</p>
+				} else {
+					<div class="space-y-1.5">
+						for _, sig := range d.DKIM {
+							<div class="flex flex-col">
+								<div class="flex items-center gap-1.5 text-[11px]">
+									<span class={ "w-2 h-2 rounded-full shrink-0",
+										templ.KV("bg-green-500", strings.EqualFold(sig.Status, "pass")),
+										templ.KV("bg-red-500", !strings.EqualFold(sig.Status, "pass")) }></span>
+									<span class="font-mono text-gray-700 truncate" title={ sig.Domain }>{ sig.Domain }</span>
+								</div>
+								if sig.Error != "" {
+									<span class="text-[10px] text-red-600 pl-3.5 break-words">{ sig.Error }</span>
+								}
+							</div>
+						}
+					</div>
+				}
+			</div>
+
+			<!-- DMARC card -->
+			<div class="rounded-lg border border-gray-200 bg-gray-50/70 p-3.5 flex flex-col justify-between gap-2">
+				<div class="flex items-center justify-between gap-2">
+					<span class="text-xs font-bold text-gray-800 tracking-wide">DMARC</span>
+					if d.DMARC != nil && d.DMARC.Status == "found" {
+						<span class={ "px-2 py-0.5 rounded-full text-[10px] font-bold uppercase", authResultBadgeClass(d.DMARC.Policy) }>
+							{ "p=" + d.DMARC.Policy }
+						</span>
+					} else {
+						<span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-gray-100 text-gray-500">not found</span>
+					}
+				</div>
+				if d.DMARC != nil && d.DMARC.Status == "found" {
+					<div class="flex flex-wrap items-center gap-1.5 text-[11px] text-gray-600">
+						<span>Policy published</span>
+						if d.DMARC.UsedOrgDomain {
+							<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 text-[10px] font-medium">Org domain</span>
+						}
+					</div>
+				} else if d.DMARC != nil && d.DMARC.Error != "" {
+					<p class="text-[11px] text-gray-500 break-words leading-snug">{ d.DMARC.Error }</p>
+				} else {
+					<p class="text-[11px] text-gray-400">No DMARC policy published</p>
+				}
+			</div>
+		</div>
+	}
+}
+
+templ pipelineStepCheckSpam(step models.IngestionStep) {
+	{{
+		d := parseSpamDetails(step.Details)
+		pct := spamBarPercent(d.Score, d.RequiredScore)
+	}}
+	if d.Error != "" {
+		<div class="flex items-start gap-2.5 bg-yellow-50 border border-yellow-200 rounded-lg px-3.5 py-2.5 text-xs text-yellow-800">
+			<svg class="w-4 h-4 text-yellow-600 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+				<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+			</svg>
+			<span>Rspamd unavailable (failed open): { d.Error }</span>
+		</div>
+	} else if step.Status == "skipped" || !d.HasData {
+		<p class="text-xs text-gray-500">Skipped — Rspamd spam scanning is not configured.</p>
+	} else {
+		<div class="space-y-4">
+			<!-- Score + Action header -->
+			<div class="rounded-lg bg-gray-50 border border-gray-200 p-3.5 space-y-2.5">
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<div class="flex items-baseline gap-2">
+						<span class="text-lg font-bold font-mono text-gray-900">{ fmt.Sprintf("%.2f", d.Score) }</span>
+						if d.RequiredScore > 0 {
+							<span class="text-xs text-gray-500 font-mono">{ fmt.Sprintf("/ %.2f required", d.RequiredScore) }</span>
+						}
+					</div>
+					if d.Action != "" {
+						<span class={ "px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide", spamActionBadgeClass(d.Action) }>
+							{ d.Action }
+						</span>
+					}
+				</div>
+				<div class="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
+					<div
+						class={ "h-full rounded-full transition-all", spamBarColorClass(step.Status, d.Score, d.RequiredScore) }
+						style={ fmt.Sprintf("width: %d%%", pct) }
+					></div>
+				</div>
+			</div>
+
+			<!-- Fired symbols -->
+			if len(d.Symbols) > 0 {
+				<div>
+					<div class="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-2">
+						{ fmt.Sprintf("Top Triggered Rules (%d)", len(d.Symbols)) }
+					</div>
+					<div class="divide-y divide-gray-100 border border-gray-200 rounded-lg overflow-hidden">
+						for _, sym := range d.Symbols {
+							<div class="px-3 py-2 bg-white flex items-center justify-between gap-3 text-xs hover:bg-gray-50/70">
+								<div class="min-w-0">
+									<div class="font-mono font-semibold text-gray-800 text-[11px] truncate">{ sym.Name }</div>
+									if sym.Description != "" {
+										<div class="text-[11px] text-gray-500 truncate">{ sym.Description }</div>
+									}
+								</div>
+								<span class={ "px-2 py-0.5 rounded border font-mono text-[11px] font-semibold shrink-0", symbolScoreClass(sym.Score) }>
+									{ formatSignedScore(sym.Score) }
+								</span>
+							</div>
+						}
+					</div>
+				</div>
+			}
+		</div>
+	}
+}
+
+templ pipelineStepTrackingPixels(step models.IngestionStep) {
+	{{ d := parseTrackingPixelDetails(step.Details) }}
+	if d.Error != "" {
+		@pipelineErrorBanner(d.Error)
+	} else if d.Removed == 0 && d.Detected == 0 && len(d.Pixels) == 0 {
+		<div class="flex items-center gap-2 text-xs text-gray-600">
+			<span class="w-2 h-2 rounded-full bg-gray-400 shrink-0"></span>
+			<span>No tracking pixels detected.</span>
+		</div>
+	} else {
+		<div class="space-y-3">
+			if d.Note != "" {
+				<div class="bg-yellow-50 border border-yellow-200 rounded-lg px-3.5 py-2.5 text-xs text-yellow-800">
+					<span class="font-semibold">{ fmt.Sprintf("%d tracking pixel(s) detected: ", d.Detected) }</span>
+					<span>{ d.Note }</span>
+				</div>
+			} else {
+				<div class="flex flex-wrap items-center gap-2 text-xs">
+					<span class="px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-700 font-bold">
+						{ fmt.Sprintf("%d stripped", d.Removed) }
+					</span>
+					<span class="text-gray-600">Tracking pixels were removed from the HTML body before storage.</span>
+				</div>
+			}
+
+			if len(d.Pixels) > 0 {
+				<div class="divide-y divide-gray-100 border border-gray-200 rounded-lg overflow-hidden">
+					for _, px := range d.Pixels {
+						<div class="px-3 py-2 bg-gray-50/50 flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 text-xs">
+							<span class="inline-flex self-start px-2 py-0.5 rounded bg-purple-50 border border-purple-200 text-purple-700 text-[10px] font-semibold shrink-0">
+								{ pixelMethodLabel(px.Method) }
+							</span>
+							<span class="font-mono text-[11px] text-gray-600 break-all">{ px.Src }</span>
+						</div>
+					}
+				</div>
+			}
+
+			if d.OriginalKey != "" {
+				<div class="text-[11px] text-gray-500 flex flex-wrap items-center gap-1.5">
+					<span>Original archived at</span>
+					<code class="font-mono bg-gray-100 px-1.5 py-0.5 rounded text-gray-700 break-all select-all">{ d.OriginalKey }</code>
+				</div>
+			}
+		</div>
+	}
+}
+
+templ pipelineStepDeliver(step models.IngestionStep) {
+	{{ d := parseDeliverDetails(step.Details) }}
+	if d.Error != "" {
+		@pipelineErrorBanner(d.Error)
+	} else {
+		<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+			if d.EmailID != "" {
+				<div class="bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+					<div class="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Email ID</div>
+					<div class="font-mono text-[11px] text-gray-700 break-all select-all mt-0.5">{ d.EmailID }</div>
+				</div>
+			}
+			if d.ThreadID != "" {
+				<div class="bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+					<div class="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Thread ID</div>
+					<div class="font-mono text-[11px] text-gray-700 break-all select-all mt-0.5">{ d.ThreadID }</div>
+				</div>
+			}
+			if d.StorageKey != "" {
+				<div class="sm:col-span-2 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+					<div class="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Storage Key</div>
+					<div class="font-mono text-[11px] text-gray-700 break-all select-all mt-0.5">{ d.StorageKey }</div>
+				</div>
+			}
+		</div>
+	}
+}
+
+templ pipelineStepParseDSN(step models.IngestionStep) {
+	{{ d := parseDSNDetails(step.Details) }}
+	if d.Error != "" {
+		@pipelineErrorBanner(d.Error)
+	} else if step.Status == "skipped" || (d.DSNStatus == "" && d.BounceJobID == "") {
+		<p class="text-xs text-gray-500">Not a bounce or Delivery Status Notification (DSN).</p>
+	} else {
+		<div class="bg-orange-50 border border-orange-200 rounded-lg p-3.5 space-y-2 text-xs">
+			<div class="flex flex-wrap items-center gap-2">
+				<span class="font-semibold text-orange-900">Bounce DSN Matched</span>
+				if d.DSNStatus != "" {
+					<span class="px-2 py-0.5 rounded bg-orange-200/70 text-orange-900 font-mono font-bold text-[11px]">{ d.DSNStatus }</span>
+				}
+			</div>
+			if d.BounceJobID != "" {
+				<div class="text-orange-800">
+					<span class="text-[10px] font-semibold uppercase tracking-wider text-orange-600 mr-1.5">Outbound Job</span>
+					<code class="font-mono text-[11px] select-all">{ d.BounceJobID }</code>
+				</div>
+			}
+			if d.Diagnostic != "" {
+				<div class="bg-white/80 border border-orange-200 rounded p-2 font-mono text-[11px] text-orange-900 break-words">
+					{ d.Diagnostic }
+				</div>
+			}
+		</div>
+	}
+}
+
+templ pipelineStepFilterRules(step models.IngestionStep) {
+	{{ d := parseFilterRulesDetails(step.Details) }}
+	if d.Error != "" {
+		@pipelineErrorBanner(d.Error)
+	} else if !d.Matched || len(d.Rules) == 0 {
+		<p class="text-xs text-gray-500">No mailbox filter rules matched this message.</p>
+	} else {
+		<div class="space-y-2">
+			<div class="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+				{ fmt.Sprintf("Matched Rules (%d)", len(d.Rules)) }
+			</div>
+			<div class="divide-y divide-gray-100 border border-gray-200 rounded-lg overflow-hidden">
+				for _, r := range d.Rules {
+					<div class="px-3.5 py-2.5 bg-gray-50/60 flex items-center justify-between gap-3 text-xs">
+						<div class="flex items-center gap-2 min-w-0">
+							<svg class="w-4 h-4 text-purple-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
+							</svg>
+							<span class="font-semibold text-gray-800 truncate">{ r.Rule }</span>
+						</div>
+						<span class={ "px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0", filterActionBadgeClass(r.Action) }>
+							{ filterActionDisplayLabel(r.Action) }
+						</span>
+					</div>
+				}
+			</div>
+		</div>
+	}
+}
+
+templ pipelineStepFinalize(step models.IngestionStep) {
+	{{ d := parseFinalizeDetails(step.Details) }}
+	if d.Error != "" {
+		@pipelineErrorBanner(d.Error)
+	} else if d.Status != "" {
+		<div class="flex items-center gap-2.5 text-xs text-gray-600">
+			<span>Message finalized with status</span>
+			<span class={ "px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wide", emailStatusBadgeClass(d.Status) }>
+				{ emailStatusLabel(d.Status) }
+			</span>
+		</div>
+	} else {
+		<p class="text-xs text-gray-500">Final status applied.</p>
+	}
+}
+
+templ pipelineStepNotify(step models.IngestionStep) {
+	{{ errMsg := parseGenericError(step.Details) }}
+	if errMsg != "" {
+		@pipelineErrorBanner(errMsg)
+	} else if step.Status == "skipped" {
+		<p class="text-xs text-gray-500">Skipped — message was already read, routed outside Inbox, or no live session hub active.</p>
+	} else {
+		<div class="flex items-center gap-2 text-xs text-gray-600">
+			<span class="w-2 h-2 rounded-full bg-green-500 shrink-0"></span>
+			<span>Broadcast new-mail event to connected webmail clients.</span>
+		</div>
+	}
+}
+
+templ pipelineStepClassify(step models.IngestionStep) {
+	{{
+		d := parseClassifyDetails(step.Details)
+		label := categoryLabel(d.Category)
+		if label == "" {
+			label = d.Category
+		}
+		color := categoryColor(d.Category)
+		if color == "" {
+			color = "bg-gray-100 text-gray-700"
+		}
+	}}
+	if d.Error != "" {
+		@pipelineErrorBanner(d.Error)
+	} else if step.Status == "skipped" || d.Category == "" {
+		<p class="text-xs text-gray-500">Skipped — AI classifier is disabled or unavailable.</p>
+	} else {
+		<div class="flex items-center gap-2.5 text-xs text-gray-600">
+			<span>Assigned category</span>
+			<span class={ "px-2.5 py-0.5 rounded-full text-xs font-semibold", color }>
+				{ label }
+			</span>
+		</div>
+	}
+}
+
+templ pipelineStepFallback(step models.IngestionStep) {
+	{{
+		errMsg := parseGenericError(step.Details)
+		pairs := parseGenericKeyValues(step.Details)
+	}}
+	if errMsg != "" {
+		@pipelineErrorBanner(errMsg)
+	} else if len(pairs) > 0 {
+		<div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+			for _, kv := range pairs {
+				<div class="bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+					<div class="text-[10px] font-semibold uppercase tracking-wider text-gray-400">{ kv.Key }</div>
+					<div class="font-mono text-[11px] text-gray-700 break-all mt-0.5">{ kv.Value }</div>
+				</div>
+			}
+		</div>
+	} else {
+		<p class="text-xs text-gray-500">No additional details recorded.</p>
+	}
 }
