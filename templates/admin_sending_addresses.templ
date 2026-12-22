@@ -1,0 +1,108 @@
+package templates
+
+import "github.com/colormechadd/mailaroo/pkg/models"
+
+templ sendingAddressTable(addrs []models.SendingAddressWithUser, showMailbox bool, redirectTo string, csrfToken string) {
+	if len(addrs) == 0 {
+		<div class="px-6 py-8 text-center text-sm text-gray-400">No sending addresses.</div>
+	} else {
+		<table class="w-full text-sm">
+			<thead>
+				<tr class="border-b border-gray-100 bg-gray-50/50">
+					<th class="text-left px-6 py-3 text-xs font-bold text-gray-400 uppercase tracking-widest">Address</th>
+					<th class="text-left px-6 py-3 text-xs font-bold text-gray-400 uppercase tracking-widest">User</th>
+					if showMailbox {
+						<th class="text-left px-6 py-3 text-xs font-bold text-gray-400 uppercase tracking-widest">Mailbox</th>
+					}
+					<th class="text-left px-6 py-3 text-xs font-bold text-gray-400 uppercase tracking-widest">Status</th>
+					<th class="px-6 py-3"></th>
+				</tr>
+			</thead>
+			<tbody class="divide-y divide-gray-50">
+				for _, sa := range addrs {
+					<tr>
+						<td class="px-6 py-4 font-medium text-gray-900">{ sa.Address }</td>
+						<td class="px-6 py-4 text-gray-500">
+							<a
+								href={ templ.URL("/admin/users/" + sa.UserID.String()) }
+								hx-get={ "/admin/users/" + sa.UserID.String() }
+								hx-target="#main-content"
+								hx-push-url="true"
+								hx-swap="innerHTML"
+								class="hover:text-purple-700 transition-colors"
+							>{ sa.Username }</a>
+						</td>
+						if showMailbox {
+							<td class="px-6 py-4 text-gray-500">{ sa.MailboxName }</td>
+						}
+						<td class="px-6 py-4">@statusBadge(sa.IsActive)</td>
+						<td class="px-6 py-4 text-right">
+							if sa.IsActive {
+								<form class="inline" hx-post={ "/admin/sending-addresses/" + sa.ID.String() + "/deactivate" } hx-target="#main-content" hx-swap="innerHTML" hx-push-url={ redirectTo } hx-confirm="Deactivate this sending address?">
+									@csrfInput(csrfToken)
+									<input type="hidden" name="redirect_to" value={ redirectTo }/>
+									<button type="submit" class="text-xs font-medium text-red-500 hover:text-red-700 transition-colors">Deactivate</button>
+								</form>
+							} else {
+								<form class="inline" hx-post={ "/admin/sending-addresses/" + sa.ID.String() + "/reactivate" } hx-target="#main-content" hx-swap="innerHTML" hx-push-url={ redirectTo }>
+									@csrfInput(csrfToken)
+									<input type="hidden" name="redirect_to" value={ redirectTo }/>
+									<button type="submit" class="text-xs font-medium text-green-600 hover:text-green-800 transition-colors">Reactivate</button>
+								</form>
+							}
+						</td>
+					</tr>
+				}
+			</tbody>
+		</table>
+	}
+}
+
+templ AdminSendingAddressList(addrs []models.SendingAddressWithUser, users []models.User, mailboxes []models.Mailbox, csrfToken string) {
+	<div class="p-8 w-full max-w-4xl mx-auto">
+		<div x-data="{ open: false }">
+			<div class="flex items-center justify-between mb-6">
+				<h1 class="text-2xl font-bold text-gray-900">Sending Addresses</h1>
+				<button
+					type="button"
+					@click="open = !open"
+					class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white text-sm font-semibold rounded-lg shadow-sm transition-colors"
+					x-text="open ? 'Cancel' : 'Add Sending Address'"
+				></button>
+			</div>
+			<div x-show="open" x-cloak class="mb-6 bg-white rounded-xl border border-purple-100 shadow-sm p-6">
+				<h2 class="text-sm font-bold text-gray-700 uppercase tracking-widest mb-4">New Sending Address</h2>
+				<form hx-post="/admin/sending-addresses" hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="space-y-3">
+					@csrfInput(csrfToken)
+					<div class="flex gap-3 flex-wrap">
+						<select name="user_id" required class="flex-1 min-w-40 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-purple-500 outline-none">
+							<option value="">Select user...</option>
+							for _, u := range users {
+								<option value={ u.ID.String() }>{ u.Username }</option>
+							}
+						</select>
+						<select name="mailbox_id" required class="flex-1 min-w-40 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-purple-500 outline-none">
+							<option value="">Select mailbox...</option>
+							for _, mb := range mailboxes {
+								<option value={ mb.ID.String() }>{ mb.Name }</option>
+							}
+						</select>
+						<input
+							type="email"
+							name="address"
+							placeholder="email@example.com"
+							required
+							class="flex-1 min-w-40 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+						/>
+						<button type="submit" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white text-sm font-semibold rounded-lg transition-colors">
+							Add
+						</button>
+					</div>
+				</form>
+			</div>
+			<div class="bg-white rounded-xl border border-purple-100 shadow-sm overflow-hidden">
+				@sendingAddressTable(addrs, true, "/admin/sending-addresses", csrfToken)
+			</div>
+		</div>
+	</div>
+}

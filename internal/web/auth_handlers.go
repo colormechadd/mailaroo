@@ -26,7 +26,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		remoteIP = r.RemoteAddr
 	}
 
-	if s.loginLimiter(remoteIP).Tokens() < 1 {
+	if s.loginLimiters.Tokens(remoteIP) < 1 {
 		s.logger.Warn("login rate limited", "ip", remoteIP)
 		http.Error(w, "Too many failed login attempts, please try again later", http.StatusTooManyRequests)
 		return
@@ -38,8 +38,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	// recordFailure consumes a token from the per-IP limiter and, if exhausted,
 	// returns true to signal that the caller should reject with 429.
 	recordFailure := func() bool {
-		limiter := s.loginLimiter(remoteIP)
-		if !limiter.Allow() {
+		if !s.loginLimiters.Allow(remoteIP) {
 			s.logger.Warn("login rate limited", "ip", remoteIP)
 			http.Error(w, "Too many failed login attempts, please try again later", http.StatusTooManyRequests)
 			return true
@@ -141,8 +140,7 @@ func (s *Server) handleForgotPasswordPost(w http.ResponseWriter, r *http.Request
 		remoteIP = r.RemoteAddr
 	}
 
-	limiter := s.forgotPasswordLimiter(remoteIP)
-	if !limiter.Allow() {
+	if !s.forgotLimiters.Allow(remoteIP) {
 		s.logger.Warn("forgot password rate limited", "ip", remoteIP)
 		http.Error(w, "Too many password reset requests, please try again later", http.StatusTooManyRequests)
 		return
@@ -207,8 +205,7 @@ func (s *Server) handleResetPasswordPost(w http.ResponseWriter, r *http.Request)
 		remoteIP = r.RemoteAddr
 	}
 
-	limiter := s.resetPasswordLimiter(remoteIP)
-	if !limiter.Allow() {
+	if !s.resetLimiters.Allow(remoteIP) {
 		s.logger.Warn("reset password rate limited", "ip", remoteIP)
 		http.Error(w, "Too many reset attempts, please try again later", http.StatusTooManyRequests)
 		return

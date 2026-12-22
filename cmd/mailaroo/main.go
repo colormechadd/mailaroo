@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -127,9 +126,9 @@ func runServe() {
 
 	hub := web.NewHub()
 
-	csrfKey, err := base64.StdEncoding.DecodeString(cfg.Web.CSRFAuthKey)
-	if err != nil || len(csrfKey) != 32 {
-		slog.Error("WEB_CSRF_AUTH_KEY must be a base64-encoded 32-byte key")
+	csrfKey, err := cfg.CSRFAuthKeyBytes()
+	if err != nil {
+		slog.Error("invalid CSRF auth key", "error", err)
 		os.Exit(1)
 	}
 	proxyKey, err := proxy.DeriveKey(csrfKey)
@@ -151,15 +150,13 @@ func runServe() {
 	ingestionPipeline := pipeline.NewPipeline(cfg, database, store, hub, mailSvc, rspamdClient, classifierClient)
 
 	var dkimSigner *outbound.DKIMSigner
-	var dkimEncKey []byte
-	if cfg.DKIM.EncryptionKey != "" {
-		encKey, err := base64.StdEncoding.DecodeString(cfg.DKIM.EncryptionKey)
-		if err != nil || len(encKey) != 32 {
-			slog.Error("MAILAROO_DKIM_ENCRYPTION_KEY must be a base64-encoded 32-byte value")
-			os.Exit(1)
-		}
-		dkimSigner = outbound.NewDKIMSigner(database, encKey)
-		dkimEncKey = encKey
+	dkimEncKey, err := cfg.DKIMEncryptionKeyBytes()
+	if err != nil {
+		slog.Error("invalid DKIM encryption key", "error", err)
+		os.Exit(1)
+	}
+	if dkimEncKey != nil {
+		dkimSigner = outbound.NewDKIMSigner(database, dkimEncKey)
 	}
 	mta := outbound.NewMTA(cfg.SMTP.Domain, cfg.SMTP.Relay, dkimSigner, cfg.SMTP.RequireTLS)
 
@@ -254,6 +251,7 @@ func runTrashPurge(ctx context.Context, database *db.DB, store storage.Storage) 
 }
 
 func runWebServer(ctx context.Context, cfg *config.Config, webServer *web.Server) {
+	defer webServer.Close()
 	log := slog.With("service", "web")
 	log.Info("Starting web server")
 

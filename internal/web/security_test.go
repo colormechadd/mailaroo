@@ -153,6 +153,7 @@ func TestGetLogoutMethodNotAllowed(t *testing.T) {
 	cfg.Web.CSRFAuthKey = csrfKey
 
 	s := NewServer(ServerConfig{Config: cfg})
+	defer s.Close()
 	routes := s.Routes()
 
 	req := httptest.NewRequest(http.MethodGet, "/logout", nil)
@@ -289,7 +290,7 @@ func TestHandleAttachmentDownloadHeaders(t *testing.T) {
 			}
 
 			req := httptest.NewRequest(http.MethodGet, "/attachment/"+attID.String(), nil)
-			req = req.WithContext(context.WithValue(req.Context(), "user", user))
+			req = req.WithContext(context.WithValue(req.Context(), ctxKeyUser, user))
 			req = withChiParams(req, map[string]string{"attachmentID": attID.String()})
 
 			rr := httptest.NewRecorder()

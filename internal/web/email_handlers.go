@@ -18,31 +18,31 @@ import (
 	"github.com/google/uuid"
 )
 
-func (s *Server) handleEmailView(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+// emailFromRequest returns the authorized email placed in context by
+// validateUserAccessToEmailID, falling back to a direct DB lookup if a handler
+// is invoked without that middleware (e.g. in unit tests).
+func (s *Server) emailFromRequest(w http.ResponseWriter, r *http.Request, user *models.User) (*models.Email, bool) {
+	if email := emailFromContext(r); email != nil {
+		return email, true
+	}
 	emailID, err := uuid.Parse(chi.URLParam(r, "emailID"))
 	if err != nil {
 		http.Error(w, "Invalid ID", http.StatusBadRequest)
-		return
+		return nil, false
 	}
-
 	email, err := s.DB.GetEmailByIDForUser(r.Context(), emailID, user.ID)
 	if err != nil {
 		s.logger.Error("failed to fetch email", "email_id", emailID, "user_id", user.ID, "error", err)
 		http.Error(w, "Not found", http.StatusNotFound)
-		return
+		return nil, false
 	}
+	return email, true
+}
 
-	if !email.IsRead {
-		if err := s.DB.MarkEmailRead(r.Context(), emailID, user.ID, true); err != nil {
-			s.logger.Error("failed to mark email read", "email_id", emailID, "error", err)
-		}
-		email.IsRead = true
-	}
-
-	attachments, err := s.DB.GetAttachmentsByEmailID(r.Context(), emailID)
+func (s *Server) renderEmailDetail(w http.ResponseWriter, r *http.Request, user *models.User, email *models.Email, knownBlocked *bool) {
+	attachments, err := s.DB.GetAttachmentsByEmailID(r.Context(), email.ID)
 	if err != nil {
-		s.logger.Error("failed to fetch attachments", "email_id", emailID, "error", err)
+		s.logger.Error("failed to fetch attachments", "email_id", email.ID, "error", err)
 	}
 
 	htmlBody, plainBody, err := s.Mail.FetchBody(r.Context(), email)
@@ -72,11 +72,16 @@ func (s *Server) handleEmailView(w http.ResponseWriter, r *http.Request) {
 		senderContact = nil
 	}
 
-	senderBlockRule, err := s.DB.IsBlockedByMailboxRules(r.Context(), email.MailboxID, senderAddr)
-	if err != nil {
-		s.logger.Error("failed to check block rules", "mailbox_id", email.MailboxID, "error", err)
+	var senderBlocked bool
+	if knownBlocked != nil {
+		senderBlocked = *knownBlocked
+	} else {
+		senderBlockRule, err := s.DB.IsBlockedByMailboxRules(r.Context(), email.MailboxID, senderAddr)
+		if err != nil {
+			s.logger.Error("failed to check block rules", "mailbox_id", email.MailboxID, "error", err)
+		}
+		senderBlocked = senderBlockRule != nil
 	}
-	senderBlocked := senderBlockRule != nil
 
 	contactCSS := ""
 	if senderContact != nil {
@@ -85,24 +90,33 @@ func (s *Server) handleEmailView(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, user, mailboxes, email.MailboxID, "all", templates.EmailDetail(email, attachments, htmlBody, plainBody, unsubInfo, senderContact, senderBlocked, user.CustomCSS, contactCSS), truncateTitle(email.Subject, 60))
 }
 
-func (s *Server) handleEmailStar(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
-	emailID, err := uuid.Parse(chi.URLParam(r, "emailID"))
-	if err != nil {
-		http.Error(w, "Invalid ID", http.StatusBadRequest)
+func (s *Server) handleEmailView(w http.ResponseWriter, r *http.Request) {
+	user := userFromContext(r)
+	email, ok := s.emailFromRequest(w, r, user)
+	if !ok {
 		return
 	}
 
-	email, err := s.DB.GetEmailByIDForUser(r.Context(), emailID, user.ID)
-	if err != nil {
-		s.logger.Error("failed to fetch email for star", "email_id", emailID, "user_id", user.ID, "error", err)
-		http.Error(w, "Not found", http.StatusNotFound)
+	if !email.IsRead {
+		if err := s.DB.MarkEmailRead(r.Context(), email.ID, user.ID, true); err != nil {
+			s.logger.Error("failed to mark email read", "email_id", email.ID, "error", err)
+		}
+		email.IsRead = true
+	}
+
+	s.renderEmailDetail(w, r, user, email, nil)
+}
+
+func (s *Server) handleEmailStar(w http.ResponseWriter, r *http.Request) {
+	user := userFromContext(r)
+	email, ok := s.emailFromRequest(w, r, user)
+	if !ok {
 		return
 	}
 
 	starred := !email.IsStar
-	if err := s.DB.MarkEmailStarred(r.Context(), emailID, user.ID, starred); err != nil {
-		s.logger.Error("failed to toggle star", "email_id", emailID, "error", err)
+	if err := s.DB.MarkEmailStarred(r.Context(), email.ID, user.ID, starred); err != nil {
+		s.logger.Error("failed to toggle star", "email_id", email.ID, "error", err)
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
@@ -114,37 +128,11 @@ func (s *Server) handleEmailStar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	attachments, err := s.DB.GetAttachmentsByEmailID(r.Context(), emailID)
-	if err != nil {
-		s.logger.Error("failed to fetch attachments", "email_id", emailID, "error", err)
-	}
-
-	htmlBody, plainBody, err := s.Mail.FetchBody(r.Context(), email)
-	if err != nil {
-		s.logger.Error("failed to fetch body", "key", email.StorageKey, "error", err)
-	}
-
-	unsubInfo, err := s.Mail.FetchUnsubscribeInfo(r.Context(), email)
-	if err != nil {
-		s.logger.Error("failed to fetch unsubscribe info", "key", email.StorageKey, "error", err)
-	}
-
-	starSenderAddr := email.FromAddress
-	if parsed, err := netmail.ParseAddress(email.FromAddress); err == nil {
-		starSenderAddr = parsed.Address
-	}
-	senderContact, _ := s.DB.GetContactByEmail(r.Context(), email.MailboxID, starSenderAddr)
-	starBlockRule, _ := s.DB.IsBlockedByMailboxRules(r.Context(), email.MailboxID, starSenderAddr)
-	starContactCSS := ""
-	if senderContact != nil {
-		starContactCSS = senderContact.CustomCSS
-	}
-	mailboxes, _ := s.DB.GetMailboxesByUserID(r.Context(), user.ID)
-	s.render(w, r, user, mailboxes, email.MailboxID, "all", templates.EmailDetail(email, attachments, htmlBody, plainBody, unsubInfo, senderContact, starBlockRule != nil, user.CustomCSS, starContactCSS), truncateTitle(email.Subject, 60))
+	s.renderEmailDetail(w, r, user, email, nil)
 }
 
 func (s *Server) handleBulkEmailAction(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	mailboxIDStr := chi.URLParam(r, "mailboxID")
 	if _, err := uuid.Parse(mailboxIDStr); err != nil {
 		http.Error(w, "Invalid ID", http.StatusBadRequest)
@@ -227,17 +215,9 @@ func (s *Server) handleBulkEmailAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleEmailDelete(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
-	emailID, err := uuid.Parse(chi.URLParam(r, "emailID"))
-	if err != nil {
-		http.Error(w, "Invalid ID", http.StatusBadRequest)
-		return
-	}
-
-	email, err := s.DB.GetEmailByIDForUser(r.Context(), emailID, user.ID)
-	if err != nil {
-		s.logger.Error("failed to fetch email for delete", "email_id", emailID, "user_id", user.ID, "error", err)
-		http.Error(w, "Not found", http.StatusNotFound)
+	user := userFromContext(r)
+	email, ok := s.emailFromRequest(w, r, user)
+	if !ok {
 		return
 	}
 
@@ -246,8 +226,8 @@ func (s *Server) handleEmailDelete(w http.ResponseWriter, r *http.Request) {
 		targetStatus = models.StatusInbox
 	}
 
-	if err := s.DB.UpdateEmailStatus(r.Context(), emailID, user.ID, targetStatus); err != nil {
-		s.logger.Error("failed to toggle delete", "email_id", emailID, "error", err)
+	if err := s.DB.UpdateEmailStatus(r.Context(), email.ID, user.ID, targetStatus); err != nil {
+		s.logger.Error("failed to toggle delete", "email_id", email.ID, "error", err)
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
@@ -260,17 +240,9 @@ func (s *Server) handleEmailDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleEmailArchive(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
-	emailID, err := uuid.Parse(chi.URLParam(r, "emailID"))
-	if err != nil {
-		http.Error(w, "Invalid ID", http.StatusBadRequest)
-		return
-	}
-
-	email, err := s.DB.GetEmailByIDForUser(r.Context(), emailID, user.ID)
-	if err != nil {
-		s.logger.Error("failed to fetch email for archive", "email_id", emailID, "user_id", user.ID, "error", err)
-		http.Error(w, "Not found", http.StatusNotFound)
+	user := userFromContext(r)
+	email, ok := s.emailFromRequest(w, r, user)
+	if !ok {
 		return
 	}
 
@@ -283,8 +255,8 @@ func (s *Server) handleEmailArchive(w http.ResponseWriter, r *http.Request) {
 		dest = "/mailbox/" + email.MailboxID.String() + "?filter=archived"
 	}
 
-	if err := s.DB.UpdateEmailStatus(r.Context(), emailID, user.ID, targetStatus); err != nil {
-		s.logger.Error("failed to toggle archive", "email_id", emailID, "error", err)
+	if err := s.DB.UpdateEmailStatus(r.Context(), email.ID, user.ID, targetStatus); err != nil {
+		s.logger.Error("failed to toggle archive", "email_id", email.ID, "error", err)
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
@@ -294,22 +266,14 @@ func (s *Server) handleEmailArchive(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleEmailMarkUnread(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
-	emailID, err := uuid.Parse(chi.URLParam(r, "emailID"))
-	if err != nil {
-		http.Error(w, "Invalid ID", http.StatusBadRequest)
+	user := userFromContext(r)
+	email, ok := s.emailFromRequest(w, r, user)
+	if !ok {
 		return
 	}
 
-	email, err := s.DB.GetEmailByIDForUser(r.Context(), emailID, user.ID)
-	if err != nil {
-		s.logger.Error("failed to fetch email for mark unread", "email_id", emailID, "user_id", user.ID, "error", err)
-		http.Error(w, "Not found", http.StatusNotFound)
-		return
-	}
-
-	if err := s.DB.MarkEmailRead(r.Context(), emailID, user.ID, false); err != nil {
-		s.logger.Error("failed to mark email unread", "email_id", emailID, "error", err)
+	if err := s.DB.MarkEmailRead(r.Context(), email.ID, user.ID, false); err != nil {
+		s.logger.Error("failed to mark email unread", "email_id", email.ID, "error", err)
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
@@ -319,16 +283,9 @@ func (s *Server) handleEmailMarkUnread(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleEmailDeleteAndBlock(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
-	emailID, err := uuid.Parse(chi.URLParam(r, "emailID"))
-	if err != nil {
-		http.Error(w, "Invalid ID", http.StatusBadRequest)
-		return
-	}
-
-	email, err := s.DB.GetEmailByIDForUser(r.Context(), emailID, user.ID)
-	if err != nil {
-		http.Error(w, "Not found", http.StatusNotFound)
+	user := userFromContext(r)
+	email, ok := s.emailFromRequest(w, r, user)
+	if !ok {
 		return
 	}
 
@@ -342,8 +299,8 @@ func (s *Server) handleEmailDeleteAndBlock(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	if err := s.DB.UpdateEmailStatus(r.Context(), emailID, user.ID, models.StatusDeleted); err != nil {
-		s.logger.Error("failed to delete email", "email_id", emailID, "error", err)
+	if err := s.DB.UpdateEmailStatus(r.Context(), email.ID, user.ID, models.StatusDeleted); err != nil {
+		s.logger.Error("failed to delete email", "email_id", email.ID, "error", err)
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
@@ -353,22 +310,14 @@ func (s *Server) handleEmailDeleteAndBlock(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleEmailRelease(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
-	emailID, err := uuid.Parse(chi.URLParam(r, "emailID"))
-	if err != nil {
-		http.Error(w, "Invalid ID", http.StatusBadRequest)
+	user := userFromContext(r)
+	email, ok := s.emailFromRequest(w, r, user)
+	if !ok {
 		return
 	}
 
-	email, err := s.DB.GetEmailByIDForUser(r.Context(), emailID, user.ID)
-	if err != nil {
-		s.logger.Error("failed to fetch email for release", "email_id", emailID, "user_id", user.ID, "error", err)
-		http.Error(w, "Not found", http.StatusNotFound)
-		return
-	}
-
-	if err := s.DB.UpdateEmailStatus(r.Context(), emailID, user.ID, models.StatusInbox); err != nil {
-		s.logger.Error("failed to release email", "email_id", emailID, "error", err)
+	if err := s.DB.UpdateEmailStatus(r.Context(), email.ID, user.ID, models.StatusInbox); err != nil {
+		s.logger.Error("failed to release email", "email_id", email.ID, "error", err)
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
@@ -386,10 +335,9 @@ func (s *Server) handleEmailMarkHam(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleEmailCategory(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
-	emailID, err := uuid.Parse(chi.URLParam(r, "emailID"))
-	if err != nil {
-		http.Error(w, "Invalid ID", http.StatusBadRequest)
+	user := userFromContext(r)
+	email, ok := s.emailFromRequest(w, r, user)
+	if !ok {
 		return
 	}
 
@@ -399,27 +347,20 @@ func (s *Server) handleEmailCategory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.DB.UpdateEmailCategory(r.Context(), emailID, user.ID, category); err != nil {
-		s.logger.Error("failed to update email category", "email_id", emailID, "error", err)
+	if err := s.DB.UpdateEmailCategory(r.Context(), email.ID, user.ID, category); err != nil {
+		s.logger.Error("failed to update email category", "email_id", email.ID, "error", err)
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
 
 	w.Header().Set("HX-Trigger", `{"showToast":"Category updated"}`)
-	htmxNavigate(w, r, "/email/"+emailID.String())
+	htmxNavigate(w, r, "/email/"+email.ID.String())
 }
 
 func (s *Server) handleEmailUnsubscribe(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
-	emailID, err := uuid.Parse(chi.URLParam(r, "emailID"))
-	if err != nil {
-		http.Error(w, "Invalid ID", http.StatusBadRequest)
-		return
-	}
-
-	email, err := s.DB.GetEmailByIDForUser(r.Context(), emailID, user.ID)
-	if err != nil {
-		http.Error(w, "Not found", http.StatusNotFound)
+	user := userFromContext(r)
+	email, ok := s.emailFromRequest(w, r, user)
+	if !ok {
 		return
 	}
 
@@ -460,16 +401,9 @@ func (s *Server) handleEmailUnsubscribe(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleEmailBlockSender(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
-	emailID, err := uuid.Parse(chi.URLParam(r, "emailID"))
-	if err != nil {
-		http.Error(w, "Invalid ID", http.StatusBadRequest)
-		return
-	}
-
-	email, err := s.DB.GetEmailByIDForUser(r.Context(), emailID, user.ID)
-	if err != nil {
-		http.Error(w, "Not found", http.StatusNotFound)
+	user := userFromContext(r)
+	email, ok := s.emailFromRequest(w, r, user)
+	if !ok {
 		return
 	}
 
@@ -484,29 +418,13 @@ func (s *Server) handleEmailBlockSender(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	attachments, err := s.DB.GetAttachmentsByEmailID(r.Context(), emailID)
-	if err != nil {
-		s.logger.Error("failed to fetch attachments", "email_id", emailID, "error", err)
-	}
-	htmlBody, plainBody, err := s.Mail.FetchBody(r.Context(), email)
-	if err != nil {
-		s.logger.Error("failed to fetch body", "key", email.StorageKey, "error", err)
-		htmlBody = "Failed to load content"
-	}
-	unsubInfo, _ := s.Mail.FetchUnsubscribeInfo(r.Context(), email)
-	senderContact, _ := s.DB.GetContactByEmail(r.Context(), email.MailboxID, addr)
-
 	w.Header().Set("HX-Trigger", `{"showToast":"Sender blocked"}`)
-	blockContactCSS := ""
-	if senderContact != nil {
-		blockContactCSS = senderContact.CustomCSS
-	}
-	mailboxes, _ := s.DB.GetMailboxesByUserID(r.Context(), user.ID)
-	s.render(w, r, user, mailboxes, email.MailboxID, "all", templates.EmailDetail(email, attachments, htmlBody, plainBody, unsubInfo, senderContact, true, user.CustomCSS, blockContactCSS), truncateTitle(email.Subject, 60))
+	blocked := true
+	s.renderEmailDetail(w, r, user, email, &blocked)
 }
 
 func (s *Server) handleManualBlockSender(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	mailboxID, _, err := s.getMailboxForUser(r, chi.URLParam(r, "mailboxID"), user.ID)
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)
@@ -534,7 +452,8 @@ func (s *Server) handleManualBlockSender(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleUnblockSender(w http.ResponseWriter, r *http.Request) {
-	mailboxID, _, err := s.getMailboxForUser(r, chi.URLParam(r, "mailboxID"), r.Context().Value("user").(*models.User).ID)
+	user := userFromContext(r)
+	mailboxID, _, err := s.getMailboxForUser(r, chi.URLParam(r, "mailboxID"), user.ID)
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)
 		return
@@ -557,22 +476,14 @@ func (s *Server) handleUnblockSender(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleEmailLearn(w http.ResponseWriter, r *http.Request, spam bool, targetStatus models.EmailStatus) {
-	user := r.Context().Value("user").(*models.User)
-	emailID, err := uuid.Parse(chi.URLParam(r, "emailID"))
-	if err != nil {
-		http.Error(w, "Invalid ID", http.StatusBadRequest)
+	user := userFromContext(r)
+	email, ok := s.emailFromRequest(w, r, user)
+	if !ok {
 		return
 	}
 
-	email, err := s.DB.GetEmailByIDForUser(r.Context(), emailID, user.ID)
-	if err != nil {
-		s.logger.Error("failed to fetch email for spam learning", "email_id", emailID, "error", err)
-		http.Error(w, "Not found", http.StatusNotFound)
-		return
-	}
-
-	if err := s.DB.UpdateEmailStatus(r.Context(), emailID, user.ID, targetStatus); err != nil {
-		s.logger.Error("failed to update email status for spam learning", "email_id", emailID, "error", err)
+	if err := s.DB.UpdateEmailStatus(r.Context(), email.ID, user.ID, targetStatus); err != nil {
+		s.logger.Error("failed to update email status for spam learning", "email_id", email.ID, "error", err)
 		http.Error(w, "Error", http.StatusInternalServerError)
 		return
 	}
@@ -580,7 +491,7 @@ func (s *Server) handleEmailLearn(w http.ResponseWriter, r *http.Request, spam b
 	if s.Rspamd != nil {
 		raw, err := s.Mail.FetchRaw(r.Context(), email)
 		if err != nil {
-			s.logger.Error("failed to fetch raw email for rspamd learning", "email_id", emailID, "error", err)
+			s.logger.Error("failed to fetch raw email for rspamd learning", "email_id", email.ID, "error", err)
 		} else {
 			var learnErr error
 			if spam {
@@ -589,26 +500,18 @@ func (s *Server) handleEmailLearn(w http.ResponseWriter, r *http.Request, spam b
 				learnErr = s.Rspamd.LearnHam(r.Context(), raw)
 			}
 			if learnErr != nil {
-				s.logger.Error("rspamd learn failed", "email_id", emailID, "spam", spam, "error", learnErr)
+				s.logger.Error("rspamd learn failed", "email_id", email.ID, "spam", spam, "error", learnErr)
 			}
 		}
 	}
 
-	htmxNavigate(w, r, "/email/"+emailID.String())
+	htmxNavigate(w, r, "/email/"+email.ID.String())
 }
 
 func (s *Server) handleEmailHeaders(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
-	emailID, err := uuid.Parse(chi.URLParam(r, "emailID"))
-	if err != nil {
-		http.Error(w, "Invalid ID", http.StatusBadRequest)
-		return
-	}
-
-	email, err := s.DB.GetEmailByIDForUser(r.Context(), emailID, user.ID)
-	if err != nil {
-		s.logger.Error("failed to fetch email for headers", "email_id", emailID, "error", err)
-		http.Error(w, "Not found", http.StatusNotFound)
+	user := userFromContext(r)
+	email, ok := s.emailFromRequest(w, r, user)
+	if !ok {
 		return
 	}
 
@@ -626,17 +529,9 @@ func (s *Server) handleEmailHeaders(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleEmailPipeline(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
-	emailID, err := uuid.Parse(chi.URLParam(r, "emailID"))
-	if err != nil {
-		http.Error(w, "Invalid ID", http.StatusBadRequest)
-		return
-	}
-
-	email, err := s.DB.GetEmailByIDForUser(r.Context(), emailID, user.ID)
-	if err != nil {
-		s.logger.Error("failed to fetch email for pipeline", "email_id", emailID, "error", err)
-		http.Error(w, "Not found", http.StatusNotFound)
+	user := userFromContext(r)
+	email, ok := s.emailFromRequest(w, r, user)
+	if !ok {
 		return
 	}
 
@@ -645,9 +540,9 @@ func (s *Server) handleEmailPipeline(w http.ResponseWriter, r *http.Request) {
 		s.logger.Error("failed to fetch mailboxes", "user_id", user.ID, "error", err)
 	}
 	if email.Direction == models.DirectionOutbound {
-		jobs, err := s.DB.GetOutboundJobsByEmailID(r.Context(), emailID)
+		jobs, err := s.DB.GetOutboundJobsByEmailID(r.Context(), email.ID)
 		if err != nil {
-			s.logger.Error("failed to fetch outbound jobs", "email_id", emailID, "error", err)
+			s.logger.Error("failed to fetch outbound jobs", "email_id", email.ID, "error", err)
 		}
 		details := make([]templates.OutboundJobDetail, 0, len(jobs))
 		for _, job := range jobs {
@@ -661,9 +556,9 @@ func (s *Server) handleEmailPipeline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	steps, err := s.DB.GetIngestionStepsByEmailID(r.Context(), emailID, user.ID)
+	steps, err := s.DB.GetIngestionStepsByEmailID(r.Context(), email.ID, user.ID)
 	if err != nil {
-		s.logger.Error("failed to fetch ingestion steps", "email_id", emailID, "error", err)
+		s.logger.Error("failed to fetch ingestion steps", "email_id", email.ID, "error", err)
 	}
 
 	for i := range steps {

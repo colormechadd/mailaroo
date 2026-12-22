@@ -1,0 +1,148 @@
+package templates
+
+import "github.com/colormechadd/mailaroo/pkg/models"
+
+templ adminDomainTable(keys []models.DKIMKey, csrfToken string) {
+	<table class="w-full text-sm">
+		<thead>
+			<tr class="border-b border-gray-100 bg-gray-50/50">
+				<th class="text-left px-6 py-3 text-xs font-bold text-gray-400 uppercase tracking-widest">Domain</th>
+				<th class="text-left px-6 py-3 text-xs font-bold text-gray-400 uppercase tracking-widest">Selector</th>
+				<th class="text-left px-6 py-3 text-xs font-bold text-gray-400 uppercase tracking-widest">Status</th>
+				<th class="px-6 py-3"></th>
+			</tr>
+		</thead>
+		<tbody class="divide-y divide-gray-50">
+			for _, k := range keys {
+				<tr>
+					<td class="px-6 py-4 font-medium text-gray-900">{ k.Domain }</td>
+					<td class="px-6 py-4 font-mono text-xs text-gray-500">{ k.Selector }</td>
+					<td class="px-6 py-4">@statusBadge(k.IsActive)</td>
+					<td class="px-6 py-4 text-right space-x-3">
+						<a
+							href={ templ.URL("/admin/domains/" + k.Domain + "/dns") }
+							hx-get={ "/admin/domains/" + k.Domain + "/dns" }
+							hx-target="#main-content"
+							hx-push-url="true"
+							hx-swap="innerHTML"
+							class="text-xs font-medium text-purple-600 hover:text-purple-800 transition-colors"
+						>
+							DNS Records
+						</a>
+						<form class="inline" hx-post={ "/admin/domains/" + k.Domain + "/rotate" } hx-target="#main-content" hx-swap="innerHTML" hx-confirm={ "Rotate DKIM key for " + k.Domain + "? You must update your DNS TXT record after rotating." }>
+							@csrfInput(csrfToken)
+							<button
+								type="submit"
+								class="text-xs font-medium text-gray-500 hover:text-purple-600 transition-colors"
+							>Rotate Key</button>
+						</form>
+					</td>
+				</tr>
+			}
+		</tbody>
+	</table>
+}
+
+templ AdminDomainList(keys []models.DKIMKey, csrfToken string) {
+	<div class="p-8 w-full max-w-4xl mx-auto">
+		<div class="flex items-center justify-between mb-6">
+			<h1 class="text-2xl font-bold text-gray-900">Domains</h1>
+		</div>
+		<div id="domain-setup-area" class="mb-6">
+			<div class="bg-white rounded-xl border border-purple-100 shadow-sm p-6">
+				<h2 class="text-sm font-bold text-gray-700 uppercase tracking-widest mb-1">Set Up a Domain</h2>
+				<p class="text-xs text-gray-400 mb-4">Generate a DKIM key and get the DNS records to add to your domain.</p>
+				<form hx-post="/admin/domains" hx-target="#domain-setup-area" hx-swap="innerHTML" class="flex gap-3">
+					@csrfInput(csrfToken)
+					<input
+						type="text"
+						name="domain"
+						placeholder="example.com"
+						required
+						class="flex-1 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+					/>
+					<button type="submit" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white text-sm font-semibold rounded-lg transition-colors">
+						Generate Key
+					</button>
+				</form>
+			</div>
+		</div>
+		if len(keys) > 0 {
+			<div class="bg-white rounded-xl border border-purple-100 shadow-sm overflow-hidden">
+				@adminDomainTable(keys, csrfToken)
+			</div>
+		}
+	</div>
+}
+
+templ AdminDomainDNS(domain string, selector string, mxRecord string, spfRecord string, dkimRecord string, csrfToken string, results *[3]DNSCheckResult) {
+	<div class="p-8 w-full max-w-4xl mx-auto space-y-6">
+		<div class="flex items-center gap-3">
+			@adminBackLink("/admin/domains")
+			<h1 class="text-2xl font-bold text-gray-900">DNS Setup for <span class="text-purple-700">{ domain }</span></h1>
+		</div>
+		<p class="text-sm text-gray-500">Add these three DNS records to your domain registrar to enable email delivery.</p>
+		<div class="space-y-4">
+			{{ var mxResult, spfResult, dkimResult *DNSCheckResult
+			if results != nil {
+				mxResult = &results[0]
+				spfResult = &results[1]
+				dkimResult = &results[2]
+			} }}
+			@dnsRecord("MX Record", domain+".", "MX", "10 "+mxRecord, "Routes incoming email to your mail server.", mxResult)
+			@dnsRecord("SPF Record", domain+".", "TXT", spfRecord, "Authorizes your mail server to send email for this domain.", spfResult)
+			@dnsRecord("DKIM Record", selector+"._domainkey."+domain+".", "TXT", dkimRecord, "Cryptographic signature key for outbound email authentication.", dkimResult)
+		</div>
+		<div class="flex justify-end">
+			<form hx-post={ "/admin/domains/" + domain + "/verify" } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="false">
+				@csrfInput(csrfToken)
+				<button type="submit" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white text-sm font-semibold rounded-lg transition-colors">
+					Check DNS
+				</button>
+			</form>
+		</div>
+	</div>
+}
+
+templ dnsRecord(label string, name string, recordType string, value string, description string, result *DNSCheckResult) {
+	<div class={ "rounded-xl border shadow-sm p-6",
+		templ.KV("bg-green-50 border-green-200", result != nil && result.Passed),
+		templ.KV("bg-red-50 border-red-200", result != nil && !result.Passed),
+		templ.KV("bg-white border-purple-100", result == nil) }>
+		<div class="flex items-start justify-between mb-3">
+			<div>
+				<h3 class="text-sm font-bold text-gray-900">{ label }</h3>
+				<p class="text-xs text-gray-400 mt-0.5">{ description }</p>
+			</div>
+			<div class="flex items-center gap-2">
+				if result != nil {
+					if result.Passed {
+						<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-800">
+							<svg class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>
+							Verified
+						</span>
+					} else {
+						<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-700">
+							<svg class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
+							Not found
+						</span>
+					}
+				}
+				<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-gray-100 text-gray-600">{ recordType }</span>
+			</div>
+		</div>
+		<div class="space-y-2">
+			<div>
+				<p class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1">Name</p>
+				<code class="block bg-white/60 border border-gray-200 rounded-lg px-4 py-2 text-sm font-mono text-gray-700 break-all">{ name }</code>
+			</div>
+			<div>
+				<p class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1">Value</p>
+				<code class="block bg-white/60 border border-gray-200 rounded-lg px-4 py-2 text-sm font-mono text-gray-700 break-all">{ value }</code>
+			</div>
+			if result != nil && !result.Passed && result.Found != "" {
+				<p class="text-xs text-red-600 mt-1 font-mono">Found instead: { result.Found }</p>
+			}
+		</div>
+	</div>
+}

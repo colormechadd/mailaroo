@@ -1,0 +1,260 @@
+package templates
+
+import (
+	"github.com/colormechadd/mailaroo/pkg/models"
+	"github.com/colormechadd/mailaroo/static"
+)
+
+// --- Shared helpers ---
+
+templ statusBadge(active bool) {
+	if active {
+		<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-800">Active</span>
+	} else {
+		<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-500">Inactive</span>
+	}
+}
+
+templ roleBadge(isAdmin bool) {
+	if isAdmin {
+		<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-purple-100 text-purple-800">Admin</span>
+	} else {
+		<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-400">User</span>
+	}
+}
+
+templ totpBadge(enabled bool) {
+	if enabled {
+		<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">Enabled</span>
+	} else {
+		<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-400">Off</span>
+	}
+}
+
+templ regexHelpPopover() {
+	<div x-data="{ regexHelp: false }" class="relative inline-flex items-center">
+		<button type="button" @click="regexHelp = !regexHelp" class="text-gray-400 hover:text-purple-600 transition-colors" title="Regex pattern help">
+			@IconInfo()
+		</button>
+		<div
+			x-show="regexHelp"
+			x-cloak
+			@click.outside="regexHelp = false"
+			class="absolute left-0 top-6 z-20 w-80 bg-white border border-gray-200 rounded-xl shadow-lg p-4 text-xs text-gray-700 space-y-2 font-normal normal-case tracking-normal"
+		>
+			<p class="font-bold text-gray-900 text-sm">Postgres Regex Patterns</p>
+			<p>Address matching uses <code class="bg-gray-100 px-1 rounded">~*</code> (case-insensitive). The pattern is anchored to the full local part. Higher priority wins (use a lower number like <code class="bg-gray-100 px-1 rounded">0</code> { "for" } catch-alls).</p>
+			<table class="w-full border-collapse">
+				<thead>
+					<tr class="text-gray-500 border-b border-gray-100">
+						<th class="text-left py-1 pr-2 font-semibold">Pattern</th>
+						<th class="text-left py-1 font-semibold">Matches</th>
+					</tr>
+				</thead>
+				<tbody class="space-y-1">
+					<tr class="border-b border-gray-50">
+						<td class="py-1 pr-2 font-mono bg-gray-50 rounded px-1">alice</td>
+						<td class="py-1">exactly <em>alice</em></td>
+					</tr>
+					<tr class="border-b border-gray-50">
+						<td class="py-1 pr-2 font-mono bg-gray-50 rounded px-1">alice(\+.*)?</td>
+						<td class="py-1">alice or alice+anything</td>
+					</tr>
+					<tr class="border-b border-gray-50">
+						<td class="py-1 pr-2 font-mono bg-gray-50 rounded px-1">alice\+.*</td>
+						<td class="py-1">alice+anything only</td>
+					</tr>
+					<tr class="border-b border-gray-50">
+						<td class="py-1 pr-2 font-mono bg-gray-50 rounded px-1">.*</td>
+						<td class="py-1">any local part (catch-all)</td>
+					</tr>
+					<tr>
+						<td class="py-1 pr-2 font-mono bg-gray-50 rounded px-1">support|billing</td>
+						<td class="py-1">support or billing</td>
+					</tr>
+				</tbody>
+			</table>
+			<p class="text-gray-500">Special chars <code class="bg-gray-100 px-1 rounded">. + ( )</code> must be escaped with <code class="bg-gray-100 px-1 rounded">\</code>.</p>
+		</div>
+	</div>
+}
+
+templ localDomainInput(localName, domainName, placeholder string, domains []string) {
+	<div class="flex items-center gap-1 flex-1 min-w-48">
+		<input
+			type="text"
+			name={ localName }
+			placeholder={ placeholder }
+			required
+			class="w-36 shrink-0 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+		/>
+		<span class="text-gray-400 font-medium text-sm">{ "@" }</span>
+		@domainSelect(domainName, "flex-1", domains)
+	</div>
+}
+
+templ domainSelect(name string, extraClass string, domains []string) {
+	<select name={ name } class={ "px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-purple-500 outline-none", extraClass }>
+		if len(domains) == 0 {
+			<option value="">No domains configured</option>
+		} else {
+			for i, d := range domains {
+				if i == 0 {
+					<option value={ d } selected>{ d }</option>
+				} else {
+					<option value={ d }>{ d }</option>
+				}
+			}
+		}
+	</select>
+}
+
+templ adminBackLink(href string) {
+	<a
+		href={ templ.URL(href) }
+		hx-get={ href }
+		hx-target="#main-content"
+		hx-push-url="true"
+		hx-swap="innerHTML"
+		class="text-gray-400 hover:text-purple-600 transition-colors"
+	>
+		<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+			<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"/>
+		</svg>
+	</a>
+}
+
+templ csrfInput(token string) {
+	<input type="hidden" name="gorilla.csrf.Token" value={ token }/>
+}
+
+// --- Layout ---
+
+templ AdminSidebarNav(activeSection string, oob bool) {
+	<nav
+		id="admin-sidebar-nav"
+		if oob {
+			hx-swap-oob="outerHTML"
+		}
+		class="flex-1 px-4 space-y-1 overflow-y-auto scrollbar-hide"
+	>
+		@adminNavItem("/admin/users", "Users", activeSection == "users") {
+			@IconContacts()
+		}
+		@adminNavItem("/admin/mailboxes", "Mailboxes", activeSection == "mailboxes") {
+			@IconInbox()
+		}
+		@adminNavItem("/admin/sending-addresses", "Sending Addresses", activeSection == "sending-addresses") {
+			@IconSent()
+		}
+		@adminNavItem("/admin/domains", "Domains", activeSection == "domains") {
+			@IconShield()
+		}
+	</nav>
+}
+
+templ AdminDashboard(user *models.User, activeSection string, content templ.Component, csrfToken string, title string) {
+	@Layout(title+" - Admin", csrfToken) {
+		<div class="flex h-screen w-full overflow-hidden" x-data="{ sidebarOpen: false }">
+			<!-- Mobile overlay backdrop -->
+			<div
+				x-show="sidebarOpen"
+				x-cloak
+				@click="sidebarOpen = false"
+				class="fixed inset-0 bg-black/30 z-30 md:hidden"
+			></div>
+			<!-- Admin Sidebar -->
+			<aside
+				class="fixed inset-y-0 left-0 z-40 w-64 flex-shrink-0 bg-white border-r border-purple-100 flex flex-col transform transition-transform duration-200 md:relative md:translate-x-0"
+				:class="sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'"
+				@click="if ($event.target.closest('a')) sidebarOpen = false"
+			>
+				<div class="p-6">
+					<div class="flex items-center gap-3 mb-8">
+						<img class="h-10 w-auto" src={ static.AssetURL("/static/img/mailaroo.png") } alt="MAILAROO Logo"/>
+						<div>
+							<span class="text-xl font-extrabold text-gray-900 tracking-tight">MAILAROO</span>
+							<span class="ml-2 inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-purple-600 text-white">Admin</span>
+						</div>
+					</div>
+				</div>
+				@AdminSidebarNav(activeSection, false)
+				<div class="px-4 py-2 border-t border-purple-100">
+					<a
+						href="/"
+						class="flex items-center gap-3 px-4 py-2 text-sm font-medium rounded-lg transition-colors text-gray-500 hover:text-purple-600 hover:bg-purple-50/50"
+					>
+						<div class="h-5 w-5 text-gray-400">
+							<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M10 19l-7-7m0 0l7-7m-7 7h18"/>
+							</svg>
+						</div>
+						Back to Mail
+					</a>
+				</div>
+				<div class="p-4 border-t border-purple-100 bg-gray-50/50">
+					<div class="flex items-center px-4 py-3">
+						<div class="flex-shrink-0">
+							<div class="h-10 w-10 rounded-full bg-purple-600 flex items-center justify-center text-white font-bold text-sm shadow-sm">
+								{ userInitials(user.Username) }
+							</div>
+						</div>
+						<div class="ml-3 overflow-hidden">
+							<p class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Logged in as</p>
+							<p class="text-sm font-bold text-gray-900 truncate">{ user.Username }</p>
+						</div>
+					</div>
+					<form method="POST" action="/logout" class="mt-2">
+						@csrfInput(csrfToken)
+						<button type="submit" class="w-full text-left px-4 py-2 text-xs font-bold text-red-500 hover:bg-red-50 rounded-lg transition-colors cursor-pointer flex items-center gap-2">
+							<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/>
+							</svg>
+							Sign out
+						</button>
+					</form>
+				</div>
+			</aside>
+			<!-- Main Content Area -->
+			<div class="flex-1 flex flex-col min-w-0 overflow-hidden">
+				<div class="md:hidden h-12 border-b border-purple-100 bg-white flex items-center px-4 gap-3 flex-shrink-0">
+					<button
+						type="button"
+						@click="sidebarOpen = true"
+						class="p-1.5 rounded-lg text-gray-500 hover:text-purple-600 hover:bg-purple-50 transition-colors cursor-pointer"
+						aria-label="Open menu"
+					>
+						@IconMenu()
+					</button>
+					<span class="text-base font-extrabold text-gray-900 tracking-tight">MAILAROO</span>
+					<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-600 text-white">Admin</span>
+				</div>
+				<main class="flex-1 flex flex-col bg-gray-50 overflow-y-scroll" id="main-content">
+					@content
+				</main>
+			</div>
+		</div>
+	}
+}
+
+templ adminNavItem(href string, label string, isActive bool) {
+	<a
+		href={ templ.URL(href) }
+		hx-get={ href }
+		hx-target="#main-content"
+		hx-push-url="true"
+		hx-swap="innerHTML"
+		class={ "flex items-center gap-3 px-4 py-2 text-sm font-medium rounded-lg transition-colors",
+			templ.KV("bg-purple-100 text-purple-900", isActive),
+			templ.KV("text-gray-500 hover:text-purple-600 hover:bg-purple-50/50", !isActive) }
+	>
+		<div
+			class={ "h-5 w-5",
+				templ.KV("text-purple-600", isActive),
+				templ.KV("text-gray-400", !isActive) }
+		>
+			{ children... }
+		</div>
+		{ label }
+	</a>
+}

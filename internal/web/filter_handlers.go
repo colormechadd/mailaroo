@@ -12,7 +12,7 @@ import (
 )
 
 func (s *Server) handleFilterRulesList(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	mailboxID, mailboxes, err := s.getMailboxForUser(r, chi.URLParam(r, "mailboxID"), user.ID)
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)
@@ -59,7 +59,7 @@ func (s *Server) handleFilterRulesList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleFilterRuleNew(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	mailboxID, mailboxes, err := s.getMailboxForUser(r, chi.URLParam(r, "mailboxID"), user.ID)
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)
@@ -70,7 +70,7 @@ func (s *Server) handleFilterRuleNew(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleFilterRuleCreate(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	mailboxID, _, err := s.getMailboxForUser(r, chi.URLParam(r, "mailboxID"), user.ID)
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)
@@ -93,7 +93,7 @@ func (s *Server) handleFilterRuleCreate(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleFilterRuleEdit(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	mailboxID, mailboxes, err := s.getMailboxForUser(r, chi.URLParam(r, "mailboxID"), user.ID)
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)
@@ -116,7 +116,7 @@ func (s *Server) handleFilterRuleEdit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleFilterRuleUpdate(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	mailboxID, _, err := s.getMailboxForUser(r, chi.URLParam(r, "mailboxID"), user.ID)
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)
@@ -147,7 +147,7 @@ func (s *Server) handleFilterRuleUpdate(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleFilterRuleDelete(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	mailboxID, _, err := s.getMailboxForUser(r, chi.URLParam(r, "mailboxID"), user.ID)
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)
@@ -172,7 +172,7 @@ func (s *Server) handleFilterRuleDelete(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleFilterRuleReorder(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	mailboxID, _, err := s.getMailboxForUser(r, chi.URLParam(r, "mailboxID"), user.ID)
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)

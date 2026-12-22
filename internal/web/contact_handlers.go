@@ -33,7 +33,7 @@ func mailboxName(mailboxes []models.Mailbox, mailboxID uuid.UUID) string {
 }
 
 func (s *Server) handleContactsPage(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	mailboxID, mailboxes, err := s.getMailboxForUser(r, chi.URLParam(r, "mailboxID"), user.ID)
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)
@@ -73,7 +73,7 @@ func (s *Server) handleContactsPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleContactView(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	mailboxID, mailboxes, err := s.getMailboxForUser(r, chi.URLParam(r, "mailboxID"), user.ID)
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)
@@ -114,7 +114,7 @@ func (s *Server) handleContactView(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleContactSearch(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {
 		w.Header().Set("Content-Type", "application/json")
@@ -158,7 +158,7 @@ func (s *Server) handleContactSearch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleContactCreate(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	mailboxID, _, err := s.getMailboxForUser(r, chi.URLParam(r, "mailboxID"), user.ID)
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)
@@ -210,7 +210,7 @@ func (s *Server) handleContactCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleContactUpdate(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	mailboxID, _, err := s.getMailboxForUser(r, chi.URLParam(r, "mailboxID"), user.ID)
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)
@@ -272,7 +272,7 @@ func (s *Server) handleContactUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleContactDelete(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	mailboxID, _, err := s.getMailboxForUser(r, chi.URLParam(r, "mailboxID"), user.ID)
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)
@@ -298,7 +298,7 @@ func (s *Server) handleContactDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleContactToggleFavorite(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	mailboxID, _, err := s.getMailboxForUser(r, chi.URLParam(r, "mailboxID"), user.ID)
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)
@@ -328,7 +328,7 @@ func (s *Server) handleContactToggleFavorite(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleContactToggleBlock(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	mailboxID, _, err := s.getMailboxForUser(r, chi.URLParam(r, "mailboxID"), user.ID)
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)
@@ -371,7 +371,7 @@ func (s *Server) handleContactToggleBlock(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleAddContactFromEmail(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	emailID, err := uuid.Parse(chi.URLParam(r, "emailID"))
 	if err != nil {
 		http.Error(w, "Invalid ID", http.StatusBadRequest)

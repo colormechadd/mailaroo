@@ -52,6 +52,7 @@ func TestEmbeddedStaticAssetsServed(t *testing.T) {
 	srv := NewServer(ServerConfig{
 		Config: cfg,
 	})
+	defer srv.Close()
 	routes := srv.Routes()
 
 	paths := []string{

@@ -331,10 +331,3 @@ templ SessionsList(sessions []models.WebmailSession, currentSessionToken string)
 		}
 	</div>
 }
-
-func getDisplayName(dn *string) string {
-	if dn == nil {
-		return ""
-	}
-	return *dn
-}

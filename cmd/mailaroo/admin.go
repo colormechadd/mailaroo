@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"log"
 	"log/slog"
@@ -374,12 +373,9 @@ var initialConfigCmd = &cobra.Command{
 		}
 		defer database.Close()
 
-		var dkimEncKey []byte
-		if cfg.DKIM.EncryptionKey != "" {
-			dkimEncKey, err = base64.StdEncoding.DecodeString(cfg.DKIM.EncryptionKey)
-			if err != nil || len(dkimEncKey) != 32 {
-				log.Fatalf("MAILAROO_DKIM_ENCRYPTION_KEY must be a base64-encoded 32-byte value")
-			}
+		dkimEncKey, err := cfg.DKIMEncryptionKeyBytes()
+		if err != nil {
+			log.Fatal(err)
 		}
 
 		if err := bootstrapFromConfig(context.Background(), database, args[0], dkimEncKey); err != nil {

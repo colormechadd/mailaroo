@@ -12,6 +12,23 @@ import (
 	"github.com/gorilla/csrf"
 )
 
+type contextKey int
+
+const (
+	ctxKeyUser contextKey = iota
+	ctxKeyEmail
+)
+
+func userFromContext(r *http.Request) *models.User {
+	u, _ := r.Context().Value(ctxKeyUser).(*models.User)
+	return u
+}
+
+func emailFromContext(r *http.Request) *models.Email {
+	e, _ := r.Context().Value(ctxKeyEmail).(*models.Email)
+	return e
+}
+
 func forwardedHostMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if host := r.Header.Get("X-Forwarded-Host"); host != "" {
@@ -96,15 +113,15 @@ func (s *Server) AuthMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		ctx := context.WithValue(r.Context(), "user", user)
+		ctx := context.WithValue(r.Context(), ctxKeyUser, user)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
 func (s *Server) AdminMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		user := r.Context().Value("user").(*models.User)
-		if !user.IsAdmin {
+		user := userFromContext(r)
+		if user == nil || !user.IsAdmin {
 			if r.Header.Get("HX-Request") == "true" {
 				w.Header().Set("HX-Redirect", "/")
 				w.WriteHeader(http.StatusNoContent)
@@ -119,16 +136,18 @@ func (s *Server) AdminMiddleware(next http.Handler) http.Handler {
 
 func (s *Server) validateUserAccessToEmailID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		user := r.Context().Value("user").(*models.User)
+		user := userFromContext(r)
 		emailID, err := uuid.Parse(chi.URLParam(r, "emailID"))
 		if err != nil {
 			http.Error(w, "Invalid ID", http.StatusBadRequest)
 			return
 		}
-		if _, err := s.DB.GetEmailByIDForUser(r.Context(), emailID, user.ID); err != nil {
+		email, err := s.DB.GetEmailByIDForUser(r.Context(), emailID, user.ID)
+		if err != nil {
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
-		next.ServeHTTP(w, r)
+		ctx := context.WithValue(r.Context(), ctxKeyEmail, email)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

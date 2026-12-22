@@ -22,47 +22,75 @@ type EmailFilter struct {
 	Category    string // exact match on category
 }
 
-type WebDB interface {
+type UserAuthStore interface {
 	GetUserByUsername(ctx context.Context, username string) (*models.User, error)
+	GetUserByID(ctx context.Context, id uuid.UUID) (*models.User, error)
 	CreateWebmailSession(ctx context.Context, userID uuid.UUID, token string, remoteIP, userAgent string, expires time.Time) error
 	GetWebmailSession(ctx context.Context, token string) (*models.WebmailSession, error)
 	ExpireWebmailSession(ctx context.Context, token string) error
 	ListActiveSessions(ctx context.Context, userID uuid.UUID) ([]models.WebmailSession, error)
 	ExpireWebmailSessionByID(ctx context.Context, sessionID, userID uuid.UUID) error
-	GetUserByID(ctx context.Context, id uuid.UUID) (*models.User, error)
+	CreatePasswordReset(ctx context.Context, userID uuid.UUID, token string, expires time.Time) error
+	GetPasswordResetByToken(ctx context.Context, token string) (*models.PasswordReset, error)
+	DeletePasswordReset(ctx context.Context, token string) error
+	UpdateUserPassword(ctx context.Context, userID uuid.UUID, passwordHash string) error
+	UpdateUserRecoveryEmail(ctx context.Context, userID uuid.UUID, email string) error
+	CreateTOTPPending(ctx context.Context, userID uuid.UUID, token string, expires time.Time) error
+	GetTOTPPendingByToken(ctx context.Context, token string) (*models.TOTPPending, error)
+	DeleteTOTPPending(ctx context.Context, token string) error
+	SaveTOTPSetup(ctx context.Context, userID uuid.UUID, secret string, hashedCodes []string) error
+	DisableTOTP(ctx context.Context, userID uuid.UUID) error
+	RemoveTOTPBackupCode(ctx context.Context, userID uuid.UUID, index int) error
+	RegenerateTOTPBackupCodes(ctx context.Context, userID uuid.UUID, hashedCodes []string) error
+	UpdateUserCustomCSS(ctx context.Context, userID uuid.UUID, css string) error
+}
+
+type MailboxStore interface {
 	GetMailboxesByUserID(ctx context.Context, userID uuid.UUID) ([]models.Mailbox, error)
+	GetMailboxUsers(ctx context.Context, mailboxID uuid.UUID) ([]models.User, error)
+	CountEmailsByMailboxID(ctx context.Context, mailboxID uuid.UUID, filter string) (int, error)
+	CountEmailsByCategory(ctx context.Context, mailboxID, userID uuid.UUID, view string) (map[string]int, error)
+}
+
+type EmailStore interface {
 	SearchEmails(ctx context.Context, mailboxID, userID uuid.UUID, f EmailFilter, limit int, cursorTime *time.Time, cursorID *uuid.UUID) ([]models.Email, error)
 	GetEmailByID(ctx context.Context, emailID uuid.UUID) (*models.Email, error)
 	GetEmailByIDForUser(ctx context.Context, emailID, userID uuid.UUID) (*models.Email, error)
 	GetAttachmentsByEmailID(ctx context.Context, emailID uuid.UUID) ([]models.EmailAttachment, error)
 	GetAttachmentByIDForUser(ctx context.Context, attachmentID, userID uuid.UUID) (*models.EmailAttachment, error)
 	GetIngestionStepsByEmailID(ctx context.Context, emailID, userID uuid.UUID) ([]models.IngestionStep, error)
-
-	CountEmailsByMailboxID(ctx context.Context, mailboxID uuid.UUID, filter string) (int, error)
-	CountEmailsByCategory(ctx context.Context, mailboxID, userID uuid.UUID, view string) (map[string]int, error)
 	MarkEmailRead(ctx context.Context, emailID, userID uuid.UUID, read bool) error
 	MarkEmailStarred(ctx context.Context, emailID, userID uuid.UUID, starred bool) error
 	UpdateEmailStatus(ctx context.Context, emailID, userID uuid.UUID, status models.EmailStatus) error
 	UpdateEmailCategory(ctx context.Context, emailID, userID uuid.UUID, category string) error
 	BulkMarkEmailRead(ctx context.Context, ids []uuid.UUID, userID uuid.UUID, read bool) error
 	BulkUpdateEmailStatus(ctx context.Context, ids []uuid.UUID, userID uuid.UUID, status models.EmailStatus) error
+}
 
+type SendingAddressStore interface {
 	GetActiveSendingAddresses(ctx context.Context, userID uuid.UUID) ([]models.SendingAddress, error)
 	IsAuthorizedSendingAddress(ctx context.Context, userID uuid.UUID, address string) (bool, error)
 	GetSendingAddressByID(ctx context.Context, id, userID uuid.UUID) (*models.SendingAddress, error)
 	UpdateSendingAddressDisplayName(ctx context.Context, id, userID uuid.UUID, displayName string) error
+	GetSendingAddressesByMailboxID(ctx context.Context, mailboxID uuid.UUID) ([]models.SendingAddress, error)
+}
 
+type OutboundStore interface {
 	InsertOutboundJob(ctx context.Context, emailID *uuid.UUID, fromAddress string, recipients []string, rawMessage []byte) (*models.OutboundJob, error)
 	GetOutboundJobsByEmailID(ctx context.Context, emailID uuid.UUID) ([]models.OutboundJob, error)
 	GetOutboundJobAttemptsByJobID(ctx context.Context, jobID uuid.UUID) ([]models.OutboundJobAttempt, error)
+}
 
+type DraftStore interface {
 	CreateDraft(ctx context.Context, draft models.Draft) (*models.Draft, error)
 	UpdateDraft(ctx context.Context, draft models.Draft) error
 	GetDraftByIDForUser(ctx context.Context, draftID, userID uuid.UUID) (*models.Draft, error)
 	DeleteDraft(ctx context.Context, draftID, userID uuid.UUID) error
 	GetDraftsByMailboxID(ctx context.Context, mailboxID, userID uuid.UUID) ([]models.Draft, error)
 	CountDraftsByMailboxID(ctx context.Context, mailboxID, userID uuid.UUID) (int, error)
+}
 
+type ContactStore interface {
 	ListContacts(ctx context.Context, mailboxID uuid.UUID) ([]models.Contact, error)
 	SearchContacts(ctx context.Context, mailboxID uuid.UUID, query string) ([]models.Contact, error)
 	SearchContactsForUser(ctx context.Context, userID uuid.UUID, query string) ([]models.Contact, error)
@@ -73,37 +101,30 @@ type WebDB interface {
 	DeleteContact(ctx context.Context, contactID, mailboxID uuid.UUID) error
 	ToggleContactFavorite(ctx context.Context, contactID, mailboxID uuid.UUID) error
 	UpsertContactFromEmail(ctx context.Context, mailboxID uuid.UUID, email, firstName, lastName string) error
+}
 
-
+type FilterStore interface {
 	CreateBlockRule(ctx context.Context, mailboxID uuid.UUID, userID uuid.UUID, addressPattern string) error
 	ListBlockRules(ctx context.Context, mailboxID uuid.UUID) ([]*models.MailboxBlockRule, error)
 	DeleteBlockRule(ctx context.Context, ruleID, mailboxID uuid.UUID) error
 	IsBlockedByMailboxRules(ctx context.Context, mailboxID uuid.UUID, fromAddress string) (*models.MailboxBlockRule, error)
-
-	GetMailboxUsers(ctx context.Context, mailboxID uuid.UUID) ([]models.User, error)
-	GetSendingAddressesByMailboxID(ctx context.Context, mailboxID uuid.UUID) ([]models.SendingAddress, error)
-
 	ListFilterRules(ctx context.Context, mailboxID uuid.UUID) ([]*models.FilterRule, error)
 	GetFilterRuleByID(ctx context.Context, ruleID, mailboxID uuid.UUID) (*models.FilterRule, error)
 	CreateFilterRule(ctx context.Context, rule *models.FilterRule) error
 	UpdateFilterRule(ctx context.Context, rule *models.FilterRule) error
 	DeleteFilterRule(ctx context.Context, ruleID, mailboxID uuid.UUID) error
 	ReorderFilterRules(ctx context.Context, mailboxID uuid.UUID, orderedIDs []uuid.UUID) error
+}
 
-	CreatePasswordReset(ctx context.Context, userID uuid.UUID, token string, expires time.Time) error
-	GetPasswordResetByToken(ctx context.Context, token string) (*models.PasswordReset, error)
-	DeletePasswordReset(ctx context.Context, token string) error
-	UpdateUserPassword(ctx context.Context, userID uuid.UUID, passwordHash string) error
-
-	UpdateUserRecoveryEmail(ctx context.Context, userID uuid.UUID, email string) error
-	CreateTOTPPending(ctx context.Context, userID uuid.UUID, token string, expires time.Time) error
-	GetTOTPPendingByToken(ctx context.Context, token string) (*models.TOTPPending, error)
-	DeleteTOTPPending(ctx context.Context, token string) error
-	SaveTOTPSetup(ctx context.Context, userID uuid.UUID, secret string, hashedCodes []string) error
-	DisableTOTP(ctx context.Context, userID uuid.UUID) error
-	RemoveTOTPBackupCode(ctx context.Context, userID uuid.UUID, index int) error
-	RegenerateTOTPBackupCodes(ctx context.Context, userID uuid.UUID, hashedCodes []string) error
-	UpdateUserCustomCSS(ctx context.Context, userID uuid.UUID, css string) error
+type WebDB interface {
+	UserAuthStore
+	MailboxStore
+	EmailStore
+	SendingAddressStore
+	OutboundStore
+	DraftStore
+	ContactStore
+	FilterStore
 }
 
 func (db *DB) CreateWebmailSession(ctx context.Context, userID uuid.UUID, token string, remoteIP, userAgent string, expires time.Time) error {

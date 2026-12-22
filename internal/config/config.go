@@ -1,6 +1,8 @@
 package config
 
 import (
+	"encoding/base64"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -94,6 +96,34 @@ type Config struct {
 	LocalStorage LocalStorageConfig `mapstructure:"LOCAL_STORAGE"`
 	S3Storage    S3StorageConfig    `mapstructure:"S3_STORAGE"`
 	GCSStorage   GCSStorageConfig   `mapstructure:"GCS_STORAGE"`
+}
+
+func (c *Config) CSRFAuthKeyBytes() ([]byte, error) {
+	if c.Web.CSRFAuthKey == "" {
+		return nil, fmt.Errorf("WEB_CSRF_AUTH_KEY must be a base64-encoded 32-byte key")
+	}
+	key, err := base64.StdEncoding.DecodeString(c.Web.CSRFAuthKey)
+	if err != nil {
+		return nil, fmt.Errorf("WEB_CSRF_AUTH_KEY must be a valid base64-encoded 32-byte key: %w", err)
+	}
+	if len(key) != 32 {
+		return nil, fmt.Errorf("WEB_CSRF_AUTH_KEY must decode to 32 bytes, got %d", len(key))
+	}
+	return key, nil
+}
+
+func (c *Config) DKIMEncryptionKeyBytes() ([]byte, error) {
+	if c.DKIM.EncryptionKey == "" {
+		return nil, nil
+	}
+	key, err := base64.StdEncoding.DecodeString(c.DKIM.EncryptionKey)
+	if err != nil {
+		return nil, fmt.Errorf("MAILAROO_DKIM_ENCRYPTION_KEY must be a valid base64-encoded 32-byte value: %w", err)
+	}
+	if len(key) != 32 {
+		return nil, fmt.Errorf("MAILAROO_DKIM_ENCRYPTION_KEY must decode to 32 bytes, got %d", len(key))
+	}
+	return key, nil
 }
 
 func (c *Config) Sanitized() Config {
@@ -376,4 +406,16 @@ func BindFlags(fs *pflag.FlagSet) {
 
 	fs.String("gcs-storage-prefix", "", "GCS storage prefix")
 	viper.BindPFlag("GCS_STORAGE.PREFIX", fs.Lookup("gcs-storage-prefix"))
+
+	fs.String("classifier-type", "", "Email classifier provider (openai, deepseek, gemini, claude)")
+	viper.BindPFlag("CLASSIFIER.TYPE", fs.Lookup("classifier-type"))
+
+	fs.String("classifier-api-key", "", "API key for email classifier provider")
+	viper.BindPFlag("CLASSIFIER.API_KEY", fs.Lookup("classifier-api-key"))
+
+	fs.String("classifier-model", "", "Model name for email classifier provider")
+	viper.BindPFlag("CLASSIFIER.MODEL", fs.Lookup("classifier-model"))
+
+	fs.String("classifier-url", "", "Custom API base URL for email classifier provider")
+	viper.BindPFlag("CLASSIFIER.URL", fs.Lookup("classifier-url"))
 }

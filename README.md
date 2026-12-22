@@ -45,7 +45,7 @@ MAILAROO is a modern, all-in-one email platform built with Go. It serves as a mo
     ```
 
 2.  **Initialize Environment**:
-    Create a `.env` file (see `.env` for examples) and ensure `DATABASE_URL` is set correctly.
+    Create a `.env` file (see `sample.env` for examples) and ensure `DATABASE_URL` is set correctly.
 
 3.  **Run Migrations**:
     ```bash
@@ -71,18 +71,36 @@ MAILAROO is a modern, all-in-one email platform built with Go. It serves as a mo
 
 **Create a user**:
 ```bash
-./mailaroo admin user-create myuser mypassword
+./mailaroo admin user add myuser mypassword
+
+# Grant admin privileges
+./mailaroo admin user add myuser mypassword --admin
 ```
 
 **Create a mailbox**:
 ```bash
-./mailaroo admin mailbox-create myuser Inbox
+./mailaroo admin mailbox add myuser Inbox
 ```
 
 **Map an email address to a mailbox**:
 ```bash
-# Uses regex mapping
-./mailaroo admin mapping-create <MAILBOX_ID> ".*@example.com"
+# Uses regex mapping with a priority
+./mailaroo admin mailbox add-mapping <MAILBOX_ID> ".*@example.com" 10
+```
+
+**Add an authorized sending address**:
+```bash
+./mailaroo admin sending-address add myuser <MAILBOX_ID> myuser@example.com
+```
+
+**Generate a DKIM key for a domain**:
+```bash
+./mailaroo admin dkim add example.com
+```
+
+**Bootstrap from a YAML file**:
+```bash
+./mailaroo admin initial-config mailaroo.example.yaml
 ```
 
 ## License

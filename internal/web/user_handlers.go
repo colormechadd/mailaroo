@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/colormechadd/mailaroo/pkg/auth"
-	"github.com/colormechadd/mailaroo/pkg/models"
 	"github.com/colormechadd/mailaroo/templates"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -45,7 +44,7 @@ func safeAttachmentDisposition(contentType, filename string) (mediaType, disposi
 }
 
 func (s *Server) handleAttachmentDownload(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	attID, err := uuid.Parse(chi.URLParam(r, "attachmentID"))
 	if err != nil {
 		http.Error(w, "Invalid ID", http.StatusBadRequest)
@@ -87,7 +86,7 @@ func (s *Server) handleAttachmentDownload(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleUserInfo(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 
 	mailboxes, err := s.DB.GetMailboxesByUserID(r.Context(), user.ID)
 	if err != nil {
@@ -120,7 +119,7 @@ func (s *Server) handleUserInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCancelSession(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	sessionID, err := uuid.Parse(chi.URLParam(r, "sessionID"))
 	if err != nil {
 		http.Error(w, "Invalid session ID", http.StatusBadRequest)
@@ -149,7 +148,7 @@ func (s *Server) handleCancelSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateDisplayName(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	saIDRaw := chi.URLParam(r, "saID")
 	saID, err := uuid.Parse(saIDRaw)
 	if err != nil {
@@ -170,7 +169,7 @@ func (s *Server) handleUpdateDisplayName(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 
 	currentPassword := r.FormValue("current_password")
 	newPassword := r.FormValue("new_password")
@@ -209,7 +208,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUserUpdateRecoveryEmail(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 
 	currentPassword := r.FormValue("current_password")
 	email := strings.TrimSpace(r.FormValue("recovery_email"))
@@ -238,7 +237,7 @@ func (s *Server) handleUserUpdateRecoveryEmail(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleUpdateCustomCSS(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 
 	css := r.FormValue("custom_css")
 

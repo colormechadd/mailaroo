@@ -1,4 +1,4 @@
-package web
+package dns
 
 import (
 	"context"
@@ -6,9 +6,9 @@ import (
 	"strings"
 )
 
-// spfAuthorizes checks whether spfRecord authorizes any of the given IPs,
+// SPFAuthorizes checks whether spfRecord authorizes any of the given IPs,
 // following include: chains up to 3 levels deep.
-func spfAuthorizes(ctx context.Context, r *net.Resolver, domain, spfRecord string, serverIPs []string, depth int) bool {
+func SPFAuthorizes(ctx context.Context, r *net.Resolver, domain, spfRecord string, serverIPs []string, depth int) bool {
 	if depth > 3 {
 		return false
 	}
@@ -27,7 +27,7 @@ func spfAuthorizes(ctx context.Context, r *net.Resolver, domain, spfRecord strin
 				continue
 			}
 			for _, t := range incTXTs {
-				if strings.HasPrefix(t, "v=spf1") && spfAuthorizes(ctx, r, inc, t, serverIPs, depth+1) {
+				if strings.HasPrefix(t, "v=spf1") && SPFAuthorizes(ctx, r, inc, t, serverIPs, depth+1) {
 					return true
 				}
 			}

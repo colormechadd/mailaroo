@@ -16,7 +16,7 @@ import (
 )
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	mailboxes, err := s.DB.GetMailboxesByUserID(r.Context(), user.ID)
 	if err != nil {
 		s.logger.Error("failed to fetch mailboxes", "user_id", user.ID, "error", err)
@@ -40,10 +40,16 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMailboxView(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
-	mailboxID, err := uuid.Parse(chi.URLParam(r, "mailboxID"))
-	if err != nil {
+	user := userFromContext(r)
+	mailboxIDStr := chi.URLParam(r, "mailboxID")
+	if _, err := uuid.Parse(mailboxIDStr); err != nil {
 		http.Error(w, "Invalid ID", http.StatusBadRequest)
+		return
+	}
+
+	mailboxID, mailboxes, err := s.getMailboxForUser(r, mailboxIDStr, user.ID)
+	if err != nil {
+		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
 
@@ -57,25 +63,6 @@ func (s *Server) handleMailboxView(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, canonical, http.StatusSeeOther)
 			return
 		}
-	}
-
-	mailboxes, err := s.DB.GetMailboxesByUserID(r.Context(), user.ID)
-	if err != nil {
-		s.logger.Error("failed to fetch mailboxes", "user_id", user.ID, "error", err)
-		http.Error(w, "Internal error", http.StatusInternalServerError)
-		return
-	}
-
-	owned := false
-	for _, mb := range mailboxes {
-		if mb.ID == mailboxID {
-			owned = true
-			break
-		}
-	}
-	if !owned {
-		http.Error(w, "Forbidden", http.StatusForbidden)
-		return
 	}
 
 	if filter == "drafts" {
@@ -108,28 +95,15 @@ func (s *Server) handleMailboxView(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMailboxSearch(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
-	mailboxID, err := uuid.Parse(chi.URLParam(r, "mailboxID"))
-	if err != nil {
+	user := userFromContext(r)
+	mailboxIDStr := chi.URLParam(r, "mailboxID")
+	if _, err := uuid.Parse(mailboxIDStr); err != nil {
 		http.Error(w, "Invalid ID", http.StatusBadRequest)
 		return
 	}
 
-	mailboxes, err := s.DB.GetMailboxesByUserID(r.Context(), user.ID)
+	mailboxID, mailboxes, err := s.getMailboxForUser(r, mailboxIDStr, user.ID)
 	if err != nil {
-		s.logger.Error("failed to fetch mailboxes", "user_id", user.ID, "error", err)
-		http.Error(w, "Internal error", http.StatusInternalServerError)
-		return
-	}
-
-	owned := false
-	for _, mb := range mailboxes {
-		if mb.ID == mailboxID {
-			owned = true
-			break
-		}
-	}
-	if !owned {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -157,26 +131,15 @@ func (s *Server) handleMailboxSearch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMailboxMore(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
-	mailboxID, err := uuid.Parse(chi.URLParam(r, "mailboxID"))
-	if err != nil {
+	user := userFromContext(r)
+	mailboxIDStr := chi.URLParam(r, "mailboxID")
+	if _, err := uuid.Parse(mailboxIDStr); err != nil {
 		http.Error(w, "Invalid ID", http.StatusBadRequest)
 		return
 	}
 
-	mailboxes, err := s.DB.GetMailboxesByUserID(r.Context(), user.ID)
+	mailboxID, _, err := s.getMailboxForUser(r, mailboxIDStr, user.ID)
 	if err != nil {
-		http.Error(w, "Internal error", http.StatusInternalServerError)
-		return
-	}
-	owned := false
-	for _, mb := range mailboxes {
-		if mb.ID == mailboxID {
-			owned = true
-			break
-		}
-	}
-	if !owned {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -207,7 +170,7 @@ func (s *Server) handleMailboxMore(w http.ResponseWriter, r *http.Request) {
 	var loadMoreURL string
 	if hasMore {
 		last := emails[len(emails)-1]
-		loadMoreURL = "/mailbox/" + mailboxID.String() + "/more?filter=" + filter + "&cursor=" + encodeCursor(last.ReceiveDatetime, last.ID)
+		loadMoreURL = "/mailbox/" + mailboxID.String() + "/more?filter=" + filter + "&cursor=" + templates.EncodeCursor(last.ReceiveDatetime, last.ID)
 		if category != "" {
 			loadMoreURL += "&category=" + category
 		}
@@ -220,26 +183,15 @@ func (s *Server) handleMailboxMore(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSearchMore(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
-	mailboxID, err := uuid.Parse(chi.URLParam(r, "mailboxID"))
-	if err != nil {
+	user := userFromContext(r)
+	mailboxIDStr := chi.URLParam(r, "mailboxID")
+	if _, err := uuid.Parse(mailboxIDStr); err != nil {
 		http.Error(w, "Invalid ID", http.StatusBadRequest)
 		return
 	}
 
-	mailboxes, err := s.DB.GetMailboxesByUserID(r.Context(), user.ID)
+	mailboxID, _, err := s.getMailboxForUser(r, mailboxIDStr, user.ID)
 	if err != nil {
-		http.Error(w, "Internal error", http.StatusInternalServerError)
-		return
-	}
-	owned := false
-	for _, mb := range mailboxes {
-		if mb.ID == mailboxID {
-			owned = true
-			break
-		}
-	}
-	if !owned {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -267,18 +219,13 @@ func (s *Server) handleSearchMore(w http.ResponseWriter, r *http.Request) {
 	var loadMoreURL string
 	if hasMore {
 		last := emails[len(emails)-1]
-		loadMoreURL = "/mailbox/" + mailboxID.String() + "/search/more?q=" + url.QueryEscape(query) + "&cursor=" + encodeCursor(last.ReceiveDatetime, last.ID)
+		loadMoreURL = "/mailbox/" + mailboxID.String() + "/search/more?q=" + url.QueryEscape(query) + "&cursor=" + templates.EncodeCursor(last.ReceiveDatetime, last.ID)
 	}
 	var contacts map[string]*models.Contact
 	if cs, err := s.DB.ListContacts(r.Context(), mailboxID); err == nil {
 		contacts = buildContactsMap(cs)
 	}
 	templates.EmailListRows(emails, "search", loadMoreURL, hasMore, contacts).Render(r.Context(), w)
-}
-
-func encodeCursor(t time.Time, id uuid.UUID) string {
-	raw := t.UTC().Format(time.RFC3339Nano) + "|" + id.String()
-	return base64.URLEncoding.EncodeToString([]byte(raw))
 }
 
 func decodeCursor(cursor string) (*time.Time, *uuid.UUID, error) {
@@ -302,7 +249,7 @@ func decodeCursor(cursor string) (*time.Time, *uuid.UUID, error) {
 }
 
 func (s *Server) handleMailboxUnreadCount(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	mailboxID, _, err := s.getMailboxForUser(r, chi.URLParam(r, "mailboxID"), user.ID)
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)

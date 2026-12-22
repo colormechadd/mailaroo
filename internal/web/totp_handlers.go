@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/colormechadd/mailaroo/pkg/auth"
-	"github.com/colormechadd/mailaroo/pkg/models"
 	"github.com/colormechadd/mailaroo/templates"
 	"github.com/gorilla/csrf"
 	qrcode "github.com/skip2/go-qrcode"
@@ -38,7 +37,7 @@ func (s *Server) handleTOTPVerifyPost(w http.ResponseWriter, r *http.Request) {
 		remoteIP = r.RemoteAddr
 	}
 
-	if s.loginLimiter(remoteIP).Tokens() < 1 {
+	if s.loginLimiters.Tokens(remoteIP) < 1 {
 		s.logger.Warn("TOTP verification rate limited", "ip", remoteIP)
 		http.Error(w, "Too many failed attempts, please try again later", http.StatusTooManyRequests)
 		return
@@ -68,7 +67,7 @@ func (s *Server) handleTOTPVerifyPost(w http.ResponseWriter, r *http.Request) {
 	if !valid {
 		idx := auth.VerifyBackupCode(code, user.TOTPBackupCodes)
 		if idx < 0 {
-			if !s.loginLimiter(remoteIP).Allow() {
+			if !s.loginLimiters.Allow(remoteIP) {
 				s.logger.Warn("TOTP verification rate limited", "ip", remoteIP)
 				http.Error(w, "Too many failed attempts, please try again later", http.StatusTooManyRequests)
 				return
@@ -120,7 +119,7 @@ func (s *Server) handleTOTPVerifyPost(w http.ResponseWriter, r *http.Request) {
 // --- User settings TOTP setup ---
 
 func (s *Server) handleTOTPSetupGet(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 
 	key, err := auth.GenerateTOTPKey(user.Username, "Mailaroo")
 	if err != nil {
@@ -130,7 +129,7 @@ func (s *Server) handleTOTPSetupGet(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Store the secret server-side; never trust it back from the client.
-	s.storePendingTOTPSetup(user.ID, key.Secret())
+	s.pendingTOTP.Set(user.ID, key.Secret())
 
 	img, err := key.Image(200, 200)
 	if err != nil {
@@ -149,7 +148,7 @@ func (s *Server) handleTOTPSetupGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleTOTPEnablePost(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 
 	// Prevent silent re-enrollment: require disable-then-enable flow.
 	if user.TOTPEnabled {
@@ -158,7 +157,7 @@ func (s *Server) handleTOTPEnablePost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Retrieve the server-side secret; never accept one from the client.
-	secret, ok := s.getPendingTOTPSetup(user.ID)
+	secret, ok := s.pendingTOTP.Get(user.ID)
 	if !ok {
 		http.Error(w, "Setup session expired. Please start again.", http.StatusBadRequest)
 		return
@@ -180,7 +179,7 @@ func (s *Server) handleTOTPEnablePost(w http.ResponseWriter, r *http.Request) {
 		}
 		qrDataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
 		// Re-store so the pending entry remains valid for the next attempt.
-		s.storePendingTOTPSetup(user.ID, secret)
+		s.pendingTOTP.Set(user.ID, secret)
 		templates.TOTPSetupFragment(secret, qrDataURL, "Invalid verification code. Please try again.").Render(r.Context(), w)
 		return
 	}
@@ -198,12 +197,12 @@ func (s *Server) handleTOTPEnablePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.deletePendingTOTPSetup(user.ID)
+	s.pendingTOTP.Delete(user.ID)
 	templates.TOTPBackupCodesFragment(plainCodes).Render(r.Context(), w)
 }
 
 func (s *Server) handleTOTPDisablePost(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 
 	password := r.FormValue("password")
 	match, err := auth.ComparePassword(password, user.PasswordHash)
@@ -222,7 +221,7 @@ func (s *Server) handleTOTPDisablePost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleTOTPRegenerateBackupCodes(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 
 	if !user.TOTPEnabled || user.TOTPSecret == nil {
 		http.Error(w, "2FA not enabled", http.StatusBadRequest)

@@ -18,7 +18,7 @@ import (
 )
 
 func (s *Server) handleCompose(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	addresses, err := s.DB.GetActiveSendingAddresses(r.Context(), user.ID)
 	if err != nil {
 		s.logger.Error("failed to fetch sending addresses", "user_id", user.ID, "error", err)
@@ -175,7 +175,7 @@ func (s *Server) handleCompose(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleEmailSend(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 
 	r.Body = http.MaxBytesReader(w, r.Body, 55<<20)
 	if err := r.ParseMultipartForm(50 * 1024 * 1024); err != nil {
@@ -321,7 +321,7 @@ func (s *Server) handleEmailSend(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDraftSave(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "Bad request", http.StatusBadRequest)
@@ -400,7 +400,7 @@ func (s *Server) handleDraftSave(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDraftDelete(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 	draftID, err := uuid.Parse(chi.URLParam(r, "draftID"))
 	if err != nil {
 		http.Error(w, "Invalid ID", http.StatusBadRequest)
@@ -424,7 +424,7 @@ func (s *Server) handleDraftDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
-	user := r.Context().Value("user").(*models.User)
+	user := userFromContext(r)
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")

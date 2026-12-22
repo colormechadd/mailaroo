@@ -6,7 +6,6 @@ import (
 	"net"
 	"time"
 
-	"github.com/colormechadd/mailaroo/internal/classifier"
 	"github.com/colormechadd/mailaroo/pkg/models"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
@@ -80,7 +79,7 @@ func (m *MockDB) GetActiveFilterRulesForMailbox(ctx context.Context, mailboxID u
 	return args.Get(0).([]*models.FilterRule), args.Error(1)
 }
 
-func (m *MockDB) SetEmailCategory(ctx context.Context, id uuid.UUID, category classifier.Category) error {
+func (m *MockDB) SetEmailCategory(ctx context.Context, id uuid.UUID, category models.Category) error {
 	args := m.Called(ctx, id, category)
 	return args.Error(0)
 }

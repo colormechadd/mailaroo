@@ -6,7 +6,6 @@ import (
 	"net"
 	"time"
 
-	"github.com/colormechadd/mailaroo/internal/classifier"
 	"github.com/colormechadd/mailaroo/pkg/models"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -26,7 +25,7 @@ type PipelineDB interface {
 	GetMailboxUserIDs(ctx context.Context, mailboxID uuid.UUID) ([]uuid.UUID, error)
 	GetActiveFilterRulesForMailbox(ctx context.Context, mailboxID uuid.UUID) ([]*models.FilterRule, error)
 	SetEmailFields(ctx context.Context, id uuid.UUID, isRead, isStar bool, status models.EmailStatus) error
-	SetEmailCategory(ctx context.Context, id uuid.UUID, category classifier.Category) error
+	SetEmailCategory(ctx context.Context, id uuid.UUID, category models.Category) error
 	IsIPBlocked(ctx context.Context, ip net.IP) (bool, error)
 	AddIPBlock(ctx context.Context, ip net.IP, reason string, blockedUntil *time.Time) error
 }
@@ -169,7 +168,7 @@ func (db *DB) GetMailboxUserIDs(ctx context.Context, mailboxID uuid.UUID) ([]uui
 	return ids, err
 }
 
-func (db *DB) SetEmailCategory(ctx context.Context, id uuid.UUID, category classifier.Category) error {
+func (db *DB) SetEmailCategory(ctx context.Context, id uuid.UUID, category models.Category) error {
 	_, err := db.ExecContext(ctx, "UPDATE email SET category = $1, update_datetime = CURRENT_TIMESTAMP WHERE id = $2", string(category), id)
 	return err
 }

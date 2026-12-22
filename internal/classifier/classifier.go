@@ -5,18 +5,19 @@ import (
 	"fmt"
 
 	"github.com/colormechadd/mailaroo/internal/config"
+	"github.com/colormechadd/mailaroo/pkg/models"
 )
 
-type Category string
+type Category = models.Category
 
 const (
-	NeedsResponse Category = "needs_response"
-	Personal      Category = "personal"
-	Marketing     Category = "marketing"
-	Newsletter    Category = "newsletter"
-	Transactional Category = "transactional"
-	Notification  Category = "notification"
-	Spam          Category = "spam"
+	NeedsResponse = models.CategoryNeedsResponse
+	Personal      = models.CategoryPersonal
+	Marketing     = models.CategoryMarketing
+	Newsletter    = models.CategoryNewsletter
+	Transactional = models.CategoryTransactional
+	Notification  = models.CategoryNotification
+	Spam          = models.CategorySpam
 )
 
 type ClassifyInput struct {

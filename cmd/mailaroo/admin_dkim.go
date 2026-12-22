@@ -28,12 +28,12 @@ func init() {
 }
 
 func parseEncKey() []byte {
-	if cfg.DKIM.EncryptionKey == "" {
-		log.Fatal("MAILAROO_DKIM_ENCRYPTION_KEY is not set")
+	encKey, err := cfg.DKIMEncryptionKeyBytes()
+	if err != nil {
+		log.Fatal(err)
 	}
-	encKey, err := base64.StdEncoding.DecodeString(cfg.DKIM.EncryptionKey)
-	if err != nil || len(encKey) != 32 {
-		log.Fatal("MAILAROO_DKIM_ENCRYPTION_KEY must be a base64-encoded 32-byte value")
+	if encKey == nil {
+		log.Fatal("MAILAROO_DKIM_ENCRYPTION_KEY is not set")
 	}
 	return encKey
 }

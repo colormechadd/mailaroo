@@ -5,13 +5,16 @@ services:
     environment:
       MAILAROO_DATABASE_URL: postgres://${DB_USER:-mailaroo}:${DB_PASS:-mailaroo_pass}@db:5432/${DB_NAME:-mailaroo}?sslmode=disable
       MAILAROO_WEB_PORT: 8080
+      MAILAROO_WEB_CSRF_AUTH_KEY: ${MAILAROO_WEB_CSRF_AUTH_KEY:?Set MAILAROO_WEB_CSRF_AUTH_KEY (generate with openssl rand -base64 32)}
+      # MAILAROO_WEB_BASE_URL: https://mail.example.com
       MAILAROO_LOG_LEVEL: info
       MAILAROO_STORAGE_TYPE: local
       MAILAROO_LOCAL_STORAGE_BASE_PATH: /app/data/emails
     ports:
       - "8080:8080"
       - "25:25"
-      - "2525:2525"
+      - "465:465"
+      - "587:587"
     volumes:
       - ./data:/app/data
     depends_on:

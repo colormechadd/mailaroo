@@ -18,7 +18,7 @@ MAILAROO is an all-in-one email platform built with Go, focusing on simplicity, 
 - `cmd/mailaroo`: Entry point for the monolith.
 - `internal/`: Component logic.
 - `pkg/`: Shared models.
-- `migrations/`: SQL migrations.
+- `db/migrations/`: SQL migrations.
 - `templates/`: Templ source files.
 - `static/`: Frontend assets.
 

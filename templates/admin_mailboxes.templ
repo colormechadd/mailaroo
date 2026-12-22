@@ -1,0 +1,248 @@
+package templates
+
+import (
+	"fmt"
+
+	"github.com/colormechadd/mailaroo/pkg/models"
+)
+
+templ adminMailboxListTable(mailboxes []models.Mailbox) {
+	if len(mailboxes) == 0 {
+		<div class="px-6 py-8 text-center text-sm text-gray-400">No mailboxes yet.</div>
+	} else {
+		<table class="w-full text-sm">
+			<thead>
+				<tr class="border-b border-gray-100 bg-gray-50/50">
+					<th class="text-left px-6 py-3 text-xs font-bold text-gray-400 uppercase tracking-widest">Name</th>
+				</tr>
+			</thead>
+			<tbody class="divide-y divide-gray-50">
+				for _, mb := range mailboxes {
+					<tr
+						hx-get={ "/admin/mailboxes/" + mb.ID.String() }
+						hx-target="#main-content"
+						hx-push-url="true"
+						hx-swap="innerHTML"
+						class="hover:bg-purple-50/30 cursor-pointer"
+					>
+						<td class="px-6 py-4 font-medium text-gray-900">{ mb.Name }</td>
+					</tr>
+				}
+			</tbody>
+		</table>
+	}
+}
+
+templ AdminMailboxList(mailboxes []models.Mailbox, csrfToken string) {
+	<div class="p-8 w-full max-w-4xl mx-auto">
+		<div x-data="{ open: false }">
+			<div class="flex items-center justify-between mb-6">
+				<h1 class="text-2xl font-bold text-gray-900">Mailboxes</h1>
+				<button
+					type="button"
+					@click="open = !open"
+					class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white text-sm font-semibold rounded-lg shadow-sm transition-colors"
+					x-text="open ? 'Cancel' : 'Add Mailbox'"
+				></button>
+			</div>
+			<div x-show="open" x-cloak class="mb-6 bg-white rounded-xl border border-purple-100 shadow-sm p-6">
+				<h2 class="text-sm font-bold text-gray-700 uppercase tracking-widest mb-4">New Mailbox</h2>
+				<form hx-post="/admin/mailboxes" hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="flex gap-3">
+					@csrfInput(csrfToken)
+					<input
+						type="text"
+						name="username"
+						placeholder="Assign to username"
+						required
+						class="flex-1 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+					/>
+					<input
+						type="text"
+						name="name"
+						placeholder="Mailbox name"
+						required
+						class="flex-1 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+					/>
+					<button type="submit" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white text-sm font-semibold rounded-lg transition-colors">
+						Create
+					</button>
+				</form>
+			</div>
+			<div class="bg-white rounded-xl border border-purple-100 shadow-sm overflow-hidden">
+				@adminMailboxListTable(mailboxes)
+			</div>
+		</div>
+	</div>
+}
+
+templ AdminMailboxDetail(mb models.Mailbox, users []models.User, allUsers []models.User, mappings []models.AddressMapping, sendingAddrs []models.SendingAddressWithUser, domains []string, from string, csrfToken string) {
+	{{ memberIDs := map[string]bool{}
+	for _, u := range users {
+		memberIDs[u.ID.String()] = true
+	} }}
+	<div class="p-8 w-full max-w-4xl mx-auto space-y-8">
+		<div class="flex items-center gap-3">
+			@adminBackLink(from)
+			<h1 class="text-2xl font-bold text-gray-900">{ mb.Name }</h1>
+		</div>
+
+		<!-- Users -->
+		<div class="bg-white rounded-xl border border-purple-100 shadow-sm">
+			<div class="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
+				<h2 class="text-sm font-bold text-gray-700 uppercase tracking-widest">Users</h2>
+			</div>
+			if len(users) == 0 {
+				<div class="px-6 py-8 text-center text-sm text-gray-400">No users assigned.</div>
+			} else {
+				<div class="divide-y divide-gray-50">
+					for _, u := range users {
+						<div class="px-6 py-3 flex items-center justify-between">
+							<div class="flex items-center gap-2">
+								<a
+									href={ templ.URL("/admin/users/" + u.ID.String()) }
+									hx-get={ "/admin/users/" + u.ID.String() }
+									hx-target="#main-content"
+									hx-push-url="true"
+									hx-swap="innerHTML"
+									class="text-sm font-medium text-purple-700 hover:text-purple-900 transition-colors"
+								>{ u.Username }</a>
+								@statusBadge(u.IsActive)
+							</div>
+							<form hx-delete={ "/admin/mailboxes/" + mb.ID.String() + "/users/" + u.ID.String() } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" hx-confirm="Remove this user from the mailbox?">
+								@csrfInput(csrfToken)
+								<button type="submit" class="text-xs font-medium text-red-400 hover:text-red-600 transition-colors">Remove</button>
+							</form>
+						</div>
+					}
+				</div>
+			}
+			<div class="px-6 py-4 border-t border-gray-100">
+				<form hx-post={ "/admin/mailboxes/" + mb.ID.String() + "/add-user" } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="flex gap-3">
+					@csrfInput(csrfToken)
+					<select name="user_id" required class="flex-1 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-purple-500 outline-none">
+						<option value="">Select user to add...</option>
+						for _, u := range allUsers {
+							if !memberIDs[u.ID.String()] {
+								<option value={ u.ID.String() }>{ u.Username }</option>
+							}
+						}
+					</select>
+					<button type="submit" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white text-sm font-semibold rounded-lg transition-colors">
+						Add User
+					</button>
+				</form>
+			</div>
+		</div>
+
+		<!-- Address Mappings -->
+		<div class="bg-white rounded-xl border border-purple-100 shadow-sm">
+			<div class="px-6 py-4 border-b border-gray-100">
+				<div class="flex items-center gap-1.5">
+					<h2 class="text-sm font-bold text-gray-700 uppercase tracking-widest">Address Mappings</h2>
+					@regexHelpPopover()
+				</div>
+				<p class="text-xs text-gray-400 mt-1">Regex patterns that route incoming email to this mailbox (higher priority matches first)</p>
+			</div>
+			if len(mappings) == 0 {
+				<div class="px-6 py-8 text-center text-sm text-gray-400">No address mappings configured.</div>
+			} else {
+				<div class="divide-y divide-gray-50">
+					for _, m := range mappings {
+						<div class="px-6 py-3 flex items-center justify-between">
+							<div class="flex items-center gap-2">
+								<code class="text-sm font-mono text-purple-700 bg-purple-50 px-2 py-0.5 rounded">{ m.AddressPattern }</code>
+								<span class="text-xs text-gray-400">priority { fmt.Sprintf("%d", m.Priority) }</span>
+								if !m.IsActive {
+									<span class="text-xs text-gray-400">inactive</span>
+								}
+							</div>
+							<form hx-delete={ "/admin/mailboxes/" + mb.ID.String() + "/mappings/" + m.ID.String() } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" hx-confirm="Remove this address mapping?">
+								@csrfInput(csrfToken)
+								<button type="submit" class="text-xs font-medium text-red-400 hover:text-red-600 transition-colors">Remove</button>
+							</form>
+						</div>
+					}
+				</div>
+			}
+			<div class="px-6 py-4 border-t border-gray-100 space-y-3" x-data>
+				<form hx-post={ "/admin/mailboxes/" + mb.ID.String() + "/add-mapping" } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="flex gap-3 flex-wrap items-center">
+					@csrfInput(csrfToken)
+					<div class="flex items-center gap-1 flex-1 min-w-48">
+						<input
+							x-ref="localInput"
+							type="text"
+							name="local"
+							placeholder="regex pattern"
+							required
+							class="w-44 shrink-0 px-3 py-2 border border-gray-200 rounded-lg text-sm font-mono focus:ring-2 focus:ring-purple-500 outline-none"
+						/>
+						<span class="text-gray-400 font-medium text-sm">{ "@" }</span>
+						@domainSelect("domain", "flex-1", domains)
+					</div>
+					<div class="flex items-center gap-1.5">
+						<label for="mapping-priority" class="text-xs text-gray-400">Priority</label>
+						<input
+							x-ref="priorityInput"
+							id="mapping-priority"
+							type="number"
+							name="priority"
+							value="10"
+							title="Higher priority matches first (use e.g. 0 for catch-all)"
+							class="w-20 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-purple-500 outline-none"
+						/>
+					</div>
+					<button type="submit" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white text-sm font-semibold rounded-lg transition-colors">
+						Add
+					</button>
+				</form>
+				<div class="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+					<span class="text-gray-400 font-medium">Examples:</span>
+					<button
+						type="button"
+						@click="$refs.localInput.value = '.*'; $refs.priorityInput.value = '0'; $refs.localInput.focus()"
+						class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-gray-50 hover:bg-purple-50 border border-gray-200 hover:border-purple-200 text-gray-600 hover:text-purple-700 transition-colors"
+						title="Matches any address on the domain (sets priority to 0)"
+					>
+						<span>Catch-all</span>
+						<code class="font-mono text-purple-700">.*</code>
+					</button>
+					<button
+						type="button"
+						@click="$refs.localInput.value = 'alice(\\+.*)?'; $refs.priorityInput.value = '10'; $refs.localInput.focus()"
+						class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-gray-50 hover:bg-purple-50 border border-gray-200 hover:border-purple-200 text-gray-600 hover:text-purple-700 transition-colors"
+						title="Matches alice or alice+anything"
+					>
+						<span>Plus-addressing</span>
+						<code class="font-mono text-purple-700">{ `alice(\+.*)?` }</code>
+					</button>
+					<button
+						type="button"
+						@click="$refs.localInput.value = 'support|billing'; $refs.priorityInput.value = '10'; $refs.localInput.focus()"
+						class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-gray-50 hover:bg-purple-50 border border-gray-200 hover:border-purple-200 text-gray-600 hover:text-purple-700 transition-colors"
+						title="Matches support or billing"
+					>
+						<span>Aliases</span>
+						<code class="font-mono text-purple-700">support|billing</code>
+					</button>
+					<button
+						type="button"
+						@click="$refs.localInput.value = 'news-.*'; $refs.priorityInput.value = '10'; $refs.localInput.focus()"
+						class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-gray-50 hover:bg-purple-50 border border-gray-200 hover:border-purple-200 text-gray-600 hover:text-purple-700 transition-colors"
+						title="Matches any address starting with news-"
+					>
+						<span>Prefix</span>
+						<code class="font-mono text-purple-700">news-.*</code>
+					</button>
+				</div>
+			</div>
+		</div>
+
+		<!-- Sending Addresses -->
+		<div class="bg-white rounded-xl border border-purple-100 shadow-sm overflow-hidden">
+			<div class="px-6 py-4 border-b border-gray-100">
+				<h2 class="text-sm font-bold text-gray-700 uppercase tracking-widest">Sending Addresses</h2>
+			</div>
+			@sendingAddressTable(sendingAddrs, false, "/admin/mailboxes/"+mb.ID.String(), csrfToken)
+		</div>
+	</div>
+}

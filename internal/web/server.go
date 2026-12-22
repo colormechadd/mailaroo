@@ -1,10 +1,8 @@
 package web
 
 import (
-	"encoding/base64"
 	"log/slog"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/colormechadd/mailaroo/internal/config"
@@ -17,35 +15,19 @@ import (
 	"github.com/colormechadd/mailaroo/static"
 	"github.com/go-chi/chi/v5"
 	chiMiddleware "github.com/go-chi/chi/v5/middleware"
-	"github.com/google/uuid"
 	"github.com/gorilla/csrf"
-	"golang.org/x/time/rate"
 )
 
 type Server struct {
 	ServerConfig
 
-	logger            *slog.Logger
-	loginMu           sync.Mutex
-	loginLimiters     map[string]*loginEntry
-	forgotMu          sync.Mutex
-	forgotLimiters    map[string]*loginEntry
-	resetMu           sync.Mutex
-	resetLimiters     map[string]*loginEntry
-	totpSetupMu       sync.Mutex
-	pendingTOTPSetups map[uuid.UUID]pendingTOTPSetup
-	proxyKey          []byte
-	secureCookies     bool
-}
-
-type pendingTOTPSetup struct {
-	secret  string
-	expires time.Time
-}
-
-type loginEntry struct {
-	limiter  *rate.Limiter
-	lastSeen time.Time
+	logger         *slog.Logger
+	loginLimiters  *ipRateLimiter
+	forgotLimiters *ipRateLimiter
+	resetLimiters  *ipRateLimiter
+	pendingTOTP    *pendingTOTPStore
+	proxyKey       []byte
+	secureCookies  bool
 }
 
 type ServerConfig struct {
@@ -62,141 +44,29 @@ type ServerConfig struct {
 }
 
 func NewServer(cfg ServerConfig) *Server {
-	s := &Server{
-		ServerConfig:      cfg,
-		logger:            slog.With("service", "web"),
-		loginLimiters:     make(map[string]*loginEntry),
-		forgotLimiters:    make(map[string]*loginEntry),
-		resetLimiters:     make(map[string]*loginEntry),
-		pendingTOTPSetups: make(map[uuid.UUID]pendingTOTPSetup),
-	}
-	go s.cleanupLoginLimiters()
-	go s.cleanupForgotLimiters()
-	go s.cleanupResetLimiters()
-	go s.cleanupPendingTOTPSetups()
-	return s
-}
-
-func (s *Server) loginLimiter(ip string) *rate.Limiter {
-	s.loginMu.Lock()
-	defer s.loginMu.Unlock()
-	if e, ok := s.loginLimiters[ip]; ok {
-		e.lastSeen = time.Now()
-		return e.limiter
-	}
-	e := &loginEntry{
-		limiter:  rate.NewLimiter(rate.Every(time.Minute), 5),
-		lastSeen: time.Now(),
-	}
-	s.loginLimiters[ip] = e
-	return e.limiter
-}
-
-func (s *Server) storePendingTOTPSetup(userID uuid.UUID, secret string) {
-	s.totpSetupMu.Lock()
-	defer s.totpSetupMu.Unlock()
-	s.pendingTOTPSetups[userID] = pendingTOTPSetup{
-		secret:  secret,
-		expires: time.Now().Add(10 * time.Minute),
+	return &Server{
+		ServerConfig:   cfg,
+		logger:         slog.With("service", "web"),
+		loginLimiters:  newIPRateLimiter(time.Minute, 5),
+		forgotLimiters: newIPRateLimiter(time.Minute, 5),
+		resetLimiters:  newIPRateLimiter(time.Minute, 5),
+		pendingTOTP:    newPendingTOTPStore(),
 	}
 }
 
-func (s *Server) getPendingTOTPSetup(userID uuid.UUID) (string, bool) {
-	s.totpSetupMu.Lock()
-	defer s.totpSetupMu.Unlock()
-	p, ok := s.pendingTOTPSetups[userID]
-	if !ok || time.Now().After(p.expires) {
-		delete(s.pendingTOTPSetups, userID)
-		return "", false
+// Close stops background cleanup goroutines owned by the server.
+func (s *Server) Close() {
+	if s.loginLimiters != nil {
+		s.loginLimiters.Close()
 	}
-	return p.secret, true
-}
-
-func (s *Server) deletePendingTOTPSetup(userID uuid.UUID) {
-	s.totpSetupMu.Lock()
-	defer s.totpSetupMu.Unlock()
-	delete(s.pendingTOTPSetups, userID)
-}
-
-func (s *Server) cleanupPendingTOTPSetups() {
-	for {
-		time.Sleep(5 * time.Minute)
-		s.totpSetupMu.Lock()
-		for id, p := range s.pendingTOTPSetups {
-			if time.Now().After(p.expires) {
-				delete(s.pendingTOTPSetups, id)
-			}
-		}
-		s.totpSetupMu.Unlock()
+	if s.forgotLimiters != nil {
+		s.forgotLimiters.Close()
 	}
-}
-
-func (s *Server) cleanupLoginLimiters() {
-	for {
-		time.Sleep(5 * time.Minute)
-		s.loginMu.Lock()
-		for ip, e := range s.loginLimiters {
-			if time.Since(e.lastSeen) > time.Hour {
-				delete(s.loginLimiters, ip)
-			}
-		}
-		s.loginMu.Unlock()
+	if s.resetLimiters != nil {
+		s.resetLimiters.Close()
 	}
-}
-
-func (s *Server) forgotPasswordLimiter(ip string) *rate.Limiter {
-	s.forgotMu.Lock()
-	defer s.forgotMu.Unlock()
-	if e, ok := s.forgotLimiters[ip]; ok {
-		e.lastSeen = time.Now()
-		return e.limiter
-	}
-	e := &loginEntry{
-		limiter:  rate.NewLimiter(rate.Every(time.Minute), 5),
-		lastSeen: time.Now(),
-	}
-	s.forgotLimiters[ip] = e
-	return e.limiter
-}
-
-func (s *Server) resetPasswordLimiter(ip string) *rate.Limiter {
-	s.resetMu.Lock()
-	defer s.resetMu.Unlock()
-	if e, ok := s.resetLimiters[ip]; ok {
-		e.lastSeen = time.Now()
-		return e.limiter
-	}
-	e := &loginEntry{
-		limiter:  rate.NewLimiter(rate.Every(time.Minute), 5),
-		lastSeen: time.Now(),
-	}
-	s.resetLimiters[ip] = e
-	return e.limiter
-}
-
-func (s *Server) cleanupForgotLimiters() {
-	for {
-		time.Sleep(5 * time.Minute)
-		s.forgotMu.Lock()
-		for ip, e := range s.forgotLimiters {
-			if time.Since(e.lastSeen) > time.Hour {
-				delete(s.forgotLimiters, ip)
-			}
-		}
-		s.forgotMu.Unlock()
-	}
-}
-
-func (s *Server) cleanupResetLimiters() {
-	for {
-		time.Sleep(5 * time.Minute)
-		s.resetMu.Lock()
-		for ip, e := range s.resetLimiters {
-			if time.Since(e.lastSeen) > time.Hour {
-				delete(s.resetLimiters, ip)
-			}
-		}
-		s.resetMu.Unlock()
+	if s.pendingTOTP != nil {
+		s.pendingTOTP.Close()
 	}
 }
 
@@ -219,9 +89,9 @@ func (s *Server) slogLogger(next http.Handler) http.Handler {
 }
 
 func (s *Server) Routes() http.Handler {
-	csrfKey, err := base64.StdEncoding.DecodeString(s.Config.Web.CSRFAuthKey)
-	if err != nil || len(csrfKey) != 32 {
-		panic("WEB_CSRF_AUTH_KEY must be a base64-encoded 32-byte key")
+	csrfKey, err := s.Config.CSRFAuthKeyBytes()
+	if err != nil {
+		panic("WEB_CSRF_AUTH_KEY: " + err.Error())
 	}
 	if pk, err := proxy.DeriveKey(csrfKey); err != nil {
 		panic("failed to derive proxy signing key: " + err.Error())
