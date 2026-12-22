@@ -10,4 +10,5 @@ node_modules
 **/*_templ.go
 static/css/output.css
 internal/docs/embedded/docs_index.json
+site
 

@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MAILAROO — The All-in-One Self-Hosted Mail System</title>
+  <meta
+    name="description"
+    content="One Go binary + PostgreSQL. SMTP server, 13-step audited ingestion pipeline, tracking pixel stripping, HMAC-signed SSRF-safe image proxy, decoupled mailboxes, regex routing, and webmail UI."
+  />
+  <meta property="og:title" content="MAILAROO — One Binary. Zero Duct Tape. Total Mail X-Ray." />
+  <meta
+    property="og:description"
+    content="Self-hosted all-in-one email platform in Go. Strips tracking pixels at ingest, proxies external images safely, logs every pipeline step, and decouples users from mailboxes."
+  />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/png" href="assets/favicon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@500;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="airmail-stripe" aria-hidden="true"></div>
+
+  <!-- Sticky Navigation -->
+  <header class="site-header" id="site-header">
+    <div class="container header-inner">
+      <a href="#top" class="brand">
+        <picture>
+          <source srcset="assets/mailaroo.webp" type="image/webp" />
+          <img src="assets/mailaroo.png" alt="MAILAROO cat in an envelope logo" class="brand-icon" width="40" height="40" />
+        </picture>
+        <span>MAILAROO</span>
+        <span class="brand-badge">AGPLv3</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#all-in-one">All-in-One</a>
+        <a href="#privacy">Privacy &amp; Security</a>
+        <a href="#visibility">Visibility</a>
+        <a href="#mailboxes">Mailboxes</a>
+        <a href="#setup">Setup</a>
+      </nav>
+
+      <div class="header-actions">
+        <a
+          href="https://github.com/colormechadd/mailaroo"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="btn btn--sm btn--paper"
+        >
+          GitHub ↗
+        </a>
+        <a href="#setup" class="btn btn--sm btn--lime">Self-Host →</a>
+        <button
+          type="button"
+          class="nav-toggle"
+          id="nav-toggle"
+          aria-expanded="false"
+          aria-label="Toggle navigation menu"
+        >
+          MENU
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- ================================================================
+         HERO
+         ================================================================ -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow-stamp">★ ALL-IN-ONE SELF-HOSTED MAIL SYSTEM ★</div>
+          <h1 class="hero-title">
+            One binary.<br />
+            <span class="underline-vermilion">Zero duct tape.</span><br />
+            <span class="highlight-lime">Total mail x-ray.</span>
+          </h1>
+          <p class="hero-lead">
+            <strong>MAILAROO</strong> packs an inbound &amp; submission SMTP server, a 13-step
+            validation pipeline, a DKIM-signing outbound queue, object storage (S3, MinIO, GCS,
+            or local disk), and a fast webmail UI into <strong>a single Go binary + PostgreSQL</strong>.
+            No Postfix archaeology. No mystery spam folders. No spy pixels phoning home.
+          </p>
+
+          <div class="hero-cta-row">
+            <a href="#setup" class="btn btn--vermilion">Deploy in 60 Seconds →</a>
+            <a href="#visibility" class="btn btn--paper">Inspect the Pipeline ↓</a>
+          </div>
+
+          <div class="hero-tickets" aria-label="Key highlights">
+            <div class="ticket">
+              <div class="ticket-val">1 Binary</div>
+              <div class="ticket-label">SMTP + Queue + Webmail</div>
+            </div>
+            <div class="ticket">
+              <div class="ticket-val">0 Pixels</div>
+              <div class="ticket-label">Stripped before storage</div>
+            </div>
+            <div class="ticket">
+              <div class="ticket-val">13 Steps</div>
+              <div class="ticket-label">Audited on every email</div>
+            </div>
+            <div class="ticket">
+              <div class="ticket-val">Regex</div>
+              <div class="ticket-label">Address → Mailbox routing</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero-visual">
+          <div class="stamp-shadow-wrap">
+            <!-- Tilted Rubber Postmark SVG -->
+            <svg class="postmark-svg" viewBox="0 0 140 140" aria-hidden="true">
+              <circle cx="70" cy="70" r="62" fill="none" stroke="currentColor" stroke-width="3.5" stroke-dasharray="6 3" />
+              <circle cx="70" cy="70" r="52" fill="none" stroke="currentColor" stroke-width="2" />
+              <circle cx="70" cy="70" r="32" fill="none" stroke="currentColor" stroke-width="1.8" />
+              <defs>
+                <path id="postmark-arc-top" d="M 24,70 A 46,46 0 1,1 116,70" />
+                <path id="postmark-arc-bot" d="M 116,70 A 46,46 0 1,1 24,70" />
+              </defs>
+              <text fill="currentColor" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="800" letter-spacing="1.6">
+                <textPath href="#postmark-arc-top" startOffset="50%" text-anchor="middle">MAILAROO DISPATCH</textPath>
+              </text>
+              <text fill="currentColor" font-family="JetBrains Mono, monospace" font-size="8.5" font-weight="800" letter-spacing="1.3">
+                <textPath href="#postmark-arc-bot" startOffset="50%" text-anchor="middle">NO PIXELS • VERIFIED</textPath>
+              </text>
+              <text x="70" y="67" text-anchor="middle" fill="currentColor" font-family="JetBrains Mono, monospace" font-size="11" font-weight="800">SMTP</text>
+              <text x="70" y="81" text-anchor="middle" fill="currentColor" font-family="JetBrains Mono, monospace" font-size="9" font-weight="700">25·465·587</text>
+            </svg>
+
+            <!-- Perforated Commemorative Stamp -->
+            <div class="stamp-perforated">
+              <div class="stamp-inner">
+                <div class="stamp-top-bar">
+                  <div>
+                    <div>POSTAGE PAID</div>
+                    <div>GO 1.27 // PG 18</div>
+                  </div>
+                  <div class="stamp-price">100%</div>
+                </div>
+
+                <div class="stamp-cat-wrap">
+                  <picture>
+                    <source srcset="assets/mailaroo.webp" type="image/webp" />
+                    <img
+                      src="assets/mailaroo.png"
+                      alt="MAILAROO mascot — a grey tabby cat popping out of a crisp envelope"
+                      class="stamp-cat"
+                      width="245"
+                      height="245"
+                    />
+                  </picture>
+                </div>
+
+                <div class="stamp-bottom-bar">
+                  <span>MAILAROO POSTAL SVC.</span>
+                  <span>ALL-IN-ONE</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="replaced-sticker" aria-label="Replaces traditional fragmented mail stack">
+            <div class="replaced-sticker-row">
+              <span class="strike-daemon">Postfix</span>
+              <span class="strike-daemon">Dovecot</span>
+              <span class="strike-daemon">OpenDKIM</span>
+              <span class="strike-daemon">Roundcube</span>
+              <span class="strike-daemon">Amavis</span>
+              <span class="replaced-arrow">→</span>
+              <span class="replaced-bin">./mailaroo</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Scrolling Postal Marquee -->
+    <div class="marquee" aria-hidden="true">
+      <div class="marquee-track">
+        <div class="marquee-group">
+          <span class="marquee-tag">PAR AVION</span>
+          <span class="marquee-star">✦</span>
+          <span>SINGLE GO BINARY</span>
+          <span class="marquee-star">✦</span>
+          <span>TRACKING PIXELS VAPORIZED AT INGEST</span>
+          <span class="marquee-star">✦</span>
+          <span>HMAC-SIGNED SSRF-SAFE IMAGE PROXY</span>
+          <span class="marquee-star">✦</span>
+          <span>MAILBOXES DECOUPLED FROM USERS</span>
+          <span class="marquee-star">✦</span>
+          <span>REGEX PRIORITY ROUTING</span>
+          <span class="marquee-star">✦</span>
+          <span>EVERY PIPELINE STEP LOGGED</span>
+          <span class="marquee-star">✦</span>
+          <span>VERP BOUNCE CORRELATION</span>
+          <span class="marquee-star">✦</span>
+          <span>OBJECT STORAGE (S3 / MINIO / GCS)</span>
+          <span class="marquee-star">✦</span>
+        </div>
+        <div class="marquee-group">
+          <span class="marquee-tag">PAR AVION</span>
+          <span class="marquee-star">✦</span>
+          <span>SINGLE GO BINARY</span>
+          <span class="marquee-star">✦</span>
+          <span>TRACKING PIXELS VAPORIZED AT INGEST</span>
+          <span class="marquee-star">✦</span>
+          <span>HMAC-SIGNED SSRF-SAFE IMAGE PROXY</span>
+          <span class="marquee-star">✦</span>
+          <span>MAILBOXES DECOUPLED FROM USERS</span>
+          <span class="marquee-star">✦</span>
+          <span>REGEX PRIORITY ROUTING</span>
+          <span class="marquee-star">✦</span>
+          <span>EVERY PIPELINE STEP LOGGED</span>
+          <span class="marquee-star">✦</span>
+          <span>VERP BOUNCE CORRELATION</span>
+          <span class="marquee-star">✦</span>
+          <span>OBJECT STORAGE (S3 / MINIO / GCS)</span>
+          <span class="marquee-star">✦</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================================================================
+         SECTION 1: ALL-IN-ONE ARCHITECTURE
+         ================================================================ -->
+    <section class="section" id="all-in-one">
+      <div class="container">
+        <div class="section-header">
+          <div class="eyebrow-stamp eyebrow-stamp--cobalt">01 // ALL-IN-ONE SYSTEM</div>
+          <h2 class="section-title">Everything a mail stack needs, shipped in one crate.</h2>
+          <p class="section-sub">
+            Self-hosting email usually means babysitting six separate daemons with six different
+            config dialects and praying their milter sockets still talk after an upgrade. MAILAROO
+            compiles the whole postal service into one static binary.
+          </p>
+        </div>
+
+        <div class="compare-grid">
+          <div class="card card--old">
+            <span class="card-stamp-corner">RETURN TO SENDER</span>
+            <h3>The Traditional Mail Stack</h3>
+            <p>Six moving parts, scattered log files, brittle upgrades, and zero unified UI.</p>
+            <ul class="old-list">
+              <li><span class="old-x">✕</span><span><strong>Postfix</strong> — 400 lines of <code>main.cf</code> &amp; <code>master.cf</code> incantations</span></li>
+              <li><span class="old-x">✕</span><span><strong>Dovecot</strong> — separate auth DB, Sieve glue, and Maildir quirks</span></li>
+              <li><span class="old-x">✕</span><span><strong>OpenDKIM</strong> — key tables, signing tables, and milter socket headaches</span></li>
+              <li><span class="old-x">✕</span><span><strong>Roundcube / PHP-FPM</strong> — another runtime, web server, and session stack</span></li>
+              <li><span class="old-x">✕</span><span><strong>Mystery Delivery</strong> — grepping <code>/var/log/mail.log</code> just to see why an email vanished</span></li>
+            </ul>
+          </div>
+
+          <div class="card">
+            <span class="card-stamp-corner card-stamp-corner--good">1 BINARY + POSTGRES 18</span>
+            <h3>The MAILAROO Crate</h3>
+            <p>All five subsystems wired together in Go, backed by PostgreSQL and auto-run migrations.</p>
+
+            <div class="crate-grid">
+              <div class="crate-item">
+                <div class="crate-head">
+                  <span class="crate-title">SMTP Server &amp; Relay</span>
+                  <span class="crate-port">:25 :465 :587</span>
+                </div>
+                <p>Multi-port plain, STARTTLS, and implicit TLS, plus optional SASL AUTH relay for external clients &amp; apps.</p>
+              </div>
+
+              <div class="crate-item">
+                <div class="crate-head">
+                  <span class="crate-title">13-Step Pipeline</span>
+                  <span class="crate-port">AUDITED</span>
+                </div>
+                <p>IP blocks, rate limits, RBLs, greylisting, SPF/DKIM/DMARC, rspamd, pixel stripping, and custom mailbox filters.</p>
+              </div>
+
+              <div class="crate-item">
+                <div class="crate-head">
+                  <span class="crate-title">Outbound DKIM Queue</span>
+                  <span class="crate-port">MX + VERP</span>
+                </div>
+                <p>Signs with AES-256-GCM encrypted RSA keys, delivers via direct MX or smarthost with retry backoff and auto bounce matching.</p>
+              </div>
+
+              <div class="crate-item">
+                <div class="crate-head">
+                  <span class="crate-title">Object &amp; Local Storage</span>
+                  <span class="crate-port">S3 / MINIO / GCS</span>
+                </div>
+                <p>Store ZSTD/GZIP-compressed emails and attachments in object storage (Amazon S3, MinIO / S3-compatible, or GCS) or local disk—keeping PostgreSQL lean.</p>
+              </div>
+
+              <div class="crate-item crate-item--wide">
+                <div class="crate-head">
+                  <span class="crate-title">Fast Webmail &amp; Built-In Admin</span>
+                  <span class="crate-port">SSE LIVE PUSH</span>
+                </div>
+                <p>Threaded conversations, real-time SSE notifications, search operators (<code>from:</code>, <code>to:</code>, <code>subject:</code>), TOTP 2FA, contacts with per-contact custom CSS, and a full Admin UI for users, mailboxes, regex mappings, and live DNS checks.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         SECTION 2: PRIVACY & SECURITY (INTERACTIVE X-RAY LAB)
+         ================================================================ -->
+    <section class="section section--tinted" id="privacy">
+      <div class="container">
+        <div class="section-header">
+          <div class="eyebrow-stamp eyebrow-stamp--vermilion">02 // PRIVACY &amp; SECURITY BY DEFAULT</div>
+          <h2 class="section-title">Spy pixels die at the door. Images never leak your IP.</h2>
+          <p class="section-sub">
+            Most webmail clients merely hide images until you click "Load external content"—then
+            hand your IP, device, and open timestamp straight to the sender's tracker. MAILAROO
+            strips tracking pixels <em>at ingest time</em> and rewrites every surviving image URL
+            through a signed, SSRF-hardened proxy.
+          </p>
+        </div>
+
+        <!-- Interactive X-Ray Pixel Zapper & Proxy Lab -->
+        <div class="lab-shell">
+          <div class="lab-topbar">
+            <div class="lab-title-group">
+              <span class="lab-dot lab-dot--r" aria-hidden="true"></span>
+              <span class="lab-dot lab-dot--y" aria-hidden="true"></span>
+              <span class="lab-dot lab-dot--g" aria-hidden="true"></span>
+              <span>X-RAY PRIVACY INSPECTOR // toggle protection live</span>
+            </div>
+
+            <div class="mode-switch" role="group" aria-label="Email privacy view mode">
+              <button type="button" class="mode-btn mode-btn--raw" id="btn-mode-raw" aria-pressed="false">
+                ☠ Raw Sender HTML
+              </button>
+              <button type="button" class="mode-btn mode-btn--safe" id="btn-mode-safe" aria-pressed="true">
+                🛡 MAILAROO Protected
+              </button>
+            </div>
+          </div>
+
+          <div class="lab-body">
+            <!-- Left: Rendered Email Preview -->
+            <div class="lab-preview">
+              <div class="mock-mail">
+                <div class="mock-mail-head">
+                  <div class="mock-mail-subject">FLASH SALE: 20% off artisanal alpaca socks!</div>
+                  <div class="mock-mail-meta">
+                    <span>From: deals@sock-empire.example</span>
+                    <span>To: alice+shop@example.com</span>
+                  </div>
+                </div>
+
+                <div class="mock-mail-body">
+                  <div class="mock-sandbox-bar mock-sandbox-bar--safe" id="sandbox-bar">
+                    <span id="sandbox-label">IFRAME SANDBOX: allow-same-origin (NO SCRIPTS) + BLUEMONDAY SANITIZED</span>
+                  </div>
+
+                  <div class="mock-banner-art">
+                    <strong>Fresh Loom Drop — Free Shipping Today</strong>
+                    <div style="font-size: 0.86rem; color: #3a3a44; margin-top: 2px;">
+                      External product photo loaded cleanly without telling the sender who opened it:
+                    </div>
+                    <div class="mock-img-badge mock-img-badge--proxied" id="hero-img-badge">
+                      /proxy/image?u=aHR0cHM6Ly9jZG4uc29jay1lbXBpcmU...&amp;sig=9f2c8b4e
+                    </div>
+                  </div>
+
+                  <div class="pixel-pill-list" id="pixel-pill-list">
+                    <div class="pixel-pill pixel-pill--zapped" data-pixel>
+                      <span><code>1×1 img</code> → trk.klaviyo.com/open/u8912</span>
+                      <span class="pixel-tag pixel-tag--zapped" data-pixel-tag>STRIPPED</span>
+                    </div>
+                    <div class="pixel-pill pixel-pill--zapped" data-pixel>
+                      <span><code>style="width:0px;height:0px"</code> → track.hubspot.com/px.gif</span>
+                      <span class="pixel-tag pixel-tag--zapped" data-pixel-tag>STRIPPED</span>
+                    </div>
+                    <div class="pixel-pill pixel-pill--zapped" data-pixel>
+                      <span><code>tracker host</code> → opens.campaign-archive.com/e/77a</span>
+                      <span class="pixel-tag pixel-tag--zapped" data-pixel-tag>STRIPPED</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: Live Stats & Rewritten Markup -->
+            <div class="lab-inspector">
+              <div class="lab-stat-strip">
+                <div class="lab-stat">
+                  <div class="lab-stat-num lab-stat-num--lime" id="stat-pixels">3 / 3</div>
+                  <div class="lab-stat-lbl" id="stat-pixels-lbl">Pixels Vaporized</div>
+                </div>
+                <div class="lab-stat">
+                  <div class="lab-stat-num lab-stat-num--teal" id="stat-proxy">100%</div>
+                  <div class="lab-stat-lbl" id="stat-proxy-lbl">Images Proxied</div>
+                </div>
+                <div class="lab-stat">
+                  <div class="lab-stat-num lab-stat-num--lime" id="stat-ip">0</div>
+                  <div class="lab-stat-lbl" id="stat-ip-lbl">IP Leaks</div>
+                </div>
+              </div>
+
+              <pre class="code-panel" id="lab-code"></pre>
+
+              <p class="lab-footnote" id="lab-footnote">
+                Before stripping, MAILAROO archives the untouched original <code>.eml</code> in storage and logs every removed pixel URL + detection method (<code>dimension</code>, <code>style_dimension</code>, <code>domain</code>) in the pipeline trace.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4 Security Cards -->
+        <div class="security-grid">
+          <article class="stamp-card">
+            <span class="stamp-card-kicker">SSRF-SAFE PROXY</span>
+            <h3>Post-DNS IP Blocking</h3>
+            <p>
+              <code>/proxy/image</code> derives its HMAC-SHA256 key via HKDF from your CSRF secret
+              and resolves DNS <em>before</em> dialing—blocking loopback, RFC 1918, link-local,
+              and cloud metadata IPs even against DNS rebinding.
+            </p>
+          </article>
+
+          <article class="stamp-card">
+            <span class="stamp-card-kicker">ATOMIC SAFETY</span>
+            <h3>Quarantine-Until-Finalized</h3>
+            <p>
+              Inbound messages are persisted in <code>QUARANTINED</code> first and only flip to
+              <code>INBOX</code> after every spam check and filter rule finishes cleanly. No
+              half-processed mail ever leaks into view.
+            </p>
+          </article>
+
+          <article class="stamp-card">
+            <span class="stamp-card-kicker">AES-256-GCM</span>
+            <h3>Encrypted DKIM Keys</h3>
+            <p>
+              RSA DKIM private keys are encrypted at rest in PostgreSQL using AES-256-GCM, with
+              1-click key generation and rotation right from the Admin UI or CLI.
+            </p>
+          </article>
+
+          <article class="stamp-card">
+            <span class="stamp-card-kicker">HARDENED AUTH</span>
+            <h3>Argon2id + TOTP 2FA</h3>
+            <p>
+              Passwords use Argon2id, sessions can be individually audited and revoked, and 2FA
+              supports standard authenticator apps with bcrypt-hashed single-use backup codes.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         SECTION 3: RADICAL VISIBILITY — PIPELINE FLIGHT RECORDER
+         ================================================================ -->
+    <section class="section section--ink" id="visibility">
+      <div class="container">
+        <div class="section-header">
+          <div class="eyebrow-stamp eyebrow-stamp--lime">03 // RADICAL VISIBILITY</div>
+          <h2 class="section-title">Every email comes with a flight recorder.</h2>
+          <p class="section-sub">
+            Open any received or sent email in MAILAROO and click <strong>Validation Pipeline</strong>.
+            You get the full chronological audit trail—from the SMTP <code>CONNECT</code> handshake
+            to SPF/DKIM/DMARC, rspamd scores, stripped pixels, filter hits, and VERP bounce
+            correlation—down to the millisecond.
+          </p>
+        </div>
+
+        <div class="scenario-tabs" role="tablist" aria-label="Pipeline trace scenarios">
+          <button type="button" class="scenario-tab" role="tab" aria-selected="true" data-scenario="clean">
+            ✓ Clean Invoice (Inbound)
+          </button>
+          <button type="button" class="scenario-tab" role="tab" aria-selected="false" data-scenario="quarantine">
+            ☢ Promo Blast (Quarantined)
+          </button>
+          <button type="button" class="scenario-tab" role="tab" aria-selected="false" data-scenario="rejected">
+            ✕ Spoofed Phish (Rejected 550)
+          </button>
+          <button type="button" class="scenario-tab" role="tab" aria-selected="false" data-scenario="outbound">
+            ↗ Outbound + VERP Bounce
+          </button>
+        </div>
+
+        <div class="recorder-shell">
+          <div class="recorder-summary">
+            <div>
+              <div class="recorder-meta-title" id="rec-subject"></div>
+              <div class="recorder-meta-sub" id="rec-meta"></div>
+            </div>
+            <div class="recorder-badges" id="rec-badges"></div>
+          </div>
+
+          <div class="recorder-body">
+            <div class="pipeline-steps" id="rec-steps" aria-label="Pipeline steps"></div>
+            <div class="step-detail-pane" aria-live="polite">
+              <div class="step-detail-kicker" id="detail-kicker"></div>
+              <h3 class="step-detail-title" id="detail-title"></h3>
+              <p class="step-detail-desc" id="detail-desc"></p>
+              <pre class="step-detail-json" id="detail-json"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         SECTION 4: FLEXIBLE DECOUPLED MAILBOXES + REGEX ROUTING
+         ================================================================ -->
+    <section class="section" id="mailboxes">
+      <div class="container">
+        <div class="section-header">
+          <div class="eyebrow-stamp eyebrow-stamp--teal">04 // REGEX ROUTING &amp; DECOUPLED MAILBOXES</div>
+          <h2 class="section-title">Route any address to any mailbox with regex.</h2>
+          <p class="section-sub">
+            Traditional mail servers glue one login to one inbox to one address. MAILAROO decouples
+            <strong>Users</strong> from <strong>Mailboxes</strong> and routes incoming SMTP
+            recipients using <strong>custom, priority-ordered regex patterns</strong>—sending
+            exact aliases, prefix rules (<code>news-.*@</code>), plus-tags
+            (<code>alice+github@</code>), and catch-alls straight to whichever personal or shared
+            mailbox you choose.
+          </p>
+        </div>
+
+        <div class="router-grid">
+          <!-- Left: Interactive RCPT TO Tester & Regex Priority Table -->
+          <div class="router-input-box">
+            <label for="rcpt-input" class="router-label">
+              Test Live Inbound Regex Routing (<code>ORDER BY priority DESC LIMIT 1</code>)
+            </label>
+            <div class="router-input-wrap">
+              <span class="router-prefix">RCPT TO:</span>
+              <input
+                type="text"
+                id="rcpt-input"
+                class="router-input"
+                value="alice+github@example.com"
+                autocomplete="off"
+                spellcheck="false"
+                aria-describedby="rcpt-help"
+              />
+            </div>
+
+            <div class="preset-chips" id="rcpt-help">
+              <button type="button" class="preset-chip" data-addr="alice+github@example.com">alice+github@example.com</button>
+              <button type="button" class="preset-chip" data-addr="support@example.com">support@example.com</button>
+              <button type="button" class="preset-chip" data-addr="alice+shop@example.com">alice+shop@example.com</button>
+              <button type="button" class="preset-chip" data-addr="billing@example.com">billing@example.com</button>
+              <button type="button" class="preset-chip" data-addr="mystery-newsletter@example.com">mystery-newsletter@example.com</button>
+              <button type="button" class="preset-chip" data-addr="nobody@other-domain.net">nobody@other-domain.net</button>
+            </div>
+
+            <div class="mapping-table" id="mapping-table" aria-label="Address mapping rules"></div>
+          </div>
+
+          <!-- Right: Live Destination Topology -->
+          <div class="router-result-card" aria-live="polite">
+            <div class="result-verdict" id="router-verdict">
+              <div class="result-kicker" id="verdict-kicker">ROUTED TO MAILBOX</div>
+              <div class="result-mailbox" id="verdict-mailbox">Projects</div>
+            </div>
+
+            <div class="topology-box">
+              <div class="topology-title">Users with Access (Real-Time SSE Push)</div>
+              <div class="user-badges" id="verdict-users"></div>
+            </div>
+
+            <div class="topology-box">
+              <div class="topology-title">Authorized Outbound Sending Addresses</div>
+              <div class="user-badges" id="verdict-senders"></div>
+            </div>
+
+            <div style="font-size: 0.86rem; color: var(--ink-soft);" id="verdict-note"></div>
+          </div>
+        </div>
+
+        <div class="mailbox-benefits">
+          <article class="stamp-card">
+            <span class="stamp-card-kicker">REGEX ADDRESS → MAILBOX</span>
+            <h3>Custom Pattern Routing</h3>
+            <p>
+              Map incoming <code>RCPT TO</code> addresses directly to mailboxes with case-insensitive
+              PostgreSQL regexes (<code>news-.*</code>, <code>support|billing</code>,
+              <code>alice\+github</code>, or <code>.*</code> catch-alls). Highest priority wins;
+              unmatched recipients reject cleanly with SMTP <code>550</code>.
+            </p>
+          </article>
+
+          <article class="stamp-card">
+            <span class="stamp-card-kicker">1 USER → MANY BOXES</span>
+            <h3>Split Your Life Cleanly</h3>
+            <p>
+              Give one login separate <code>Personal</code>, <code>Projects</code>, and
+              <code>Receipts</code> mailboxes—each with its own filter rules, blocked senders,
+              and contact book.
+            </p>
+          </article>
+
+          <article class="stamp-card">
+            <span class="stamp-card-kicker">MANY USERS → 1 BOX</span>
+            <h3>Native Shared Mailboxes</h3>
+            <p>
+              Assign <code>alice</code>, <code>bob</code>, and <code>admin</code> to
+              <code>Support</code>. Everyone sees live threads, shared contacts, and instant SSE
+              notifications—remove a user anytime without deleting a single email.
+            </p>
+          </article>
+
+          <article class="stamp-card">
+            <span class="stamp-card-kicker">SEND ≠ RECEIVE</span>
+            <h3>Explicit Sending Identities</h3>
+            <p>
+              Receiving on a catch-all doesn't mean anyone can spoof from it. Outbound
+              <code>From</code> addresses are explicitly granted per user + mailbox for both
+              webmail and SMTP AUTH.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <div class="airmail-stripe airmail-stripe--divider" aria-hidden="true"></div>
+
+    <!-- ================================================================
+         SECTION 5: EASY SETUP + LIVE DNS CHECKER
+         ================================================================ -->
+    <section class="section section--tinted" id="setup">
+      <div class="container">
+        <div class="section-header">
+          <div class="eyebrow-stamp">05 // ZERO-CEREMONY SETUP</div>
+          <h2 class="section-title">Up and routing mail before your coffee cools.</h2>
+          <p class="section-sub">
+            Drop in two 32-byte keys, start the container (migrations run automatically on boot),
+            and bootstrap your entire domain, DKIM keys, users, mailboxes, and regex routes from
+            one idempotent YAML file.
+          </p>
+        </div>
+
+        <div class="setup-grid">
+          <!-- Interactive Copyable Setup Terminal -->
+          <div class="terminal-card">
+            <div class="terminal-tabs">
+              <div class="terminal-tab-group" role="tablist" aria-label="Setup method">
+                <button type="button" class="term-tab" role="tab" aria-selected="true" data-setup="docker">
+                  1. Docker Compose
+                </button>
+                <button type="button" class="term-tab" role="tab" aria-selected="false" data-setup="yaml">
+                  2. mailaroo.yaml Bootstrap
+                </button>
+                <button type="button" class="term-tab" role="tab" aria-selected="false" data-setup="cli">
+                  3. Built-In Admin CLI
+                </button>
+              </div>
+              <button type="button" class="copy-btn" id="copy-setup-btn">COPY</button>
+            </div>
+            <pre class="terminal-code" id="setup-code"></pre>
+          </div>
+
+          <!-- Built-in Live DNS Verifier Preview -->
+          <aside class="dns-card" aria-label="Built-in DNS verification preview">
+            <div class="dns-card-head">
+              <h3>Built-In Live DNS Check</h3>
+              <button type="button" class="btn btn--sm btn--lime" id="recheck-dns-btn">
+                Check DNS ↻
+              </button>
+            </div>
+            <p style="margin: 0; font-size: 0.88rem; color: var(--ink-soft);">
+              Add your domain in <strong>Admin → Domains</strong>. MAILAROO generates your RSA
+              DKIM key, prints exact copy-paste records, and runs live MX, recursive SPF, and DKIM
+              verification right from the server.
+            </p>
+
+            <div class="dns-item">
+              <div class="dns-item-top">
+                <span class="dns-type">MX // example.com.</span>
+                <span class="dns-status" data-dns-badge>VERIFIED ✓</span>
+              </div>
+              <div class="dns-val">10 mail.example.com.</div>
+            </div>
+
+            <div class="dns-item">
+              <div class="dns-item-top">
+                <span class="dns-type">SPF // recursive eval</span>
+                <span class="dns-status" data-dns-badge>VERIFIED ✓</span>
+              </div>
+              <div class="dns-val">v=spf1 mx a:mail.example.com ~all</div>
+            </div>
+
+            <div class="dns-item">
+              <div class="dns-item-top">
+                <span class="dns-type">DKIM // mailaroo._domainkey</span>
+                <span class="dns-status" data-dns-badge>VERIFIED ✓</span>
+              </div>
+              <div class="dns-val">v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEF...</div>
+            </div>
+          </aside>
+        </div>
+
+        <!-- Also Packed Inside Gems -->
+        <div class="gems-strip" aria-label="Additional features">
+          <div class="gem">
+            <div class="gem-title">Optional LLM Categorizer</div>
+            <p>Plug in OpenAI, Claude, Gemini, or DeepSeek for async post-delivery inbox categorization—or leave it off.</p>
+          </div>
+          <div class="gem">
+            <div class="gem-title">Per-Contact Custom CSS</div>
+            <p>Fix ugly newsletters forever with global reader CSS and per-contact style overrides inside the sandboxed pane.</p>
+          </div>
+          <div class="gem">
+            <div class="gem-title">Optional rspamd + Greylisting</div>
+            <p>Point <code>MAILAROO_SPAM_RSPAMD_URL</code> at HTTP or a Unix socket for spam scoring &amp; ham/spam learning.</p>
+          </div>
+          <div class="gem">
+            <div class="gem-title">Object Storage + Auto Purge</div>
+            <p>Offload compressed emails &amp; attachments to S3, MinIO, or GCS (or local disk), with hourly auto-purge for 30-day-old Trash blobs.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         CLOSING CTA
+         ================================================================ -->
+    <section class="section">
+      <div class="container">
+        <div class="closing-cta">
+          <div>
+            <h2>Take back your inbox—and see every byte of it.</h2>
+            <p>
+              Open source under AGPLv3. Built in Go with PostgreSQL 18, zero Node build steps,
+              and zero black boxes.
+            </p>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 12px;">
+            <a
+              href="https://github.com/colormechadd/mailaroo"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn btn--vermilion"
+            >
+              View on GitHub ↗
+            </a>
+            <a href="#top" class="btn btn--paper">Back to Top ↑</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <picture>
+          <source srcset="assets/mailaroo.webp" type="image/webp" />
+          <img src="assets/mailaroo.png" alt="" width="48" height="48" />
+        </picture>
+        <div>
+          <div class="footer-name">MAILAROO</div>
+          <div class="footer-note">Served as pure static HTML. Zero tracking pixels, obviously.</div>
+        </div>
+      </div>
+
+      <div class="footer-links">
+        <a href="#all-in-one">All-in-One</a>
+        <a href="#privacy">Privacy</a>
+        <a href="#visibility">Pipeline</a>
+        <a href="#mailboxes">Mailboxes</a>
+        <a href="#setup">Setup</a>
+        <a href="https://github.com/colormechadd/mailaroo" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+        <a href="https://github.com/colormechadd/mailaroo/blob/main/LICENSE.md" target="_blank" rel="noopener noreferrer">AGPLv3</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
