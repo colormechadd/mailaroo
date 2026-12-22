@@ -1,6 +1,6 @@
 # MAILAROO — AI Agent Guide
 
-MAILAROO is an all-in-one, single-binary email platform written in Go (`github.com/colormechadd/mailaroo`, Go 1.27). It combines an inbound/submission SMTP server, a multi-stage ingestion pipeline, an outbound delivery queue with DKIM signing, pluggable blob storage, and a Chi + Templ + HTMX + Alpine.js + Tailwind CSS v4 webmail UI backed by PostgreSQL 18.
+MAILAROO is an all-in-one, single-binary email platform written in Go (`github.com/colormechadd/mailaroo`, Go 1.27). It combines an inbound/submission SMTP server, a multi-stage ingestion pipeline, an outbound delivery queue with DKIM signing, pluggable blob storage, and a Chi + Templ + HTMX + Alpine.js + Tailwind CSS v4 webmail UI backed by embedded SQLite (`modernc.org/sqlite`) or PostgreSQL 18.
 
 ## Quick Reference: Commands & Gotchas
 
@@ -37,9 +37,9 @@ make migrate-status    # go run ./cmd/mailaroo migrate status
 
 1. **Generated files are gitignored and required to compile**: `templates/*_templ.go` and `static/css/output.css` are in `.gitignore`, and `static/embed.go` embeds `css/output.css` at compile time. Always run `make generate` after changing `.templ` files or `static/css/input.css`, or if `go test` / `go build` complains about missing `output.css` or undefined template functions.
 2. **No Node/npm build step**: Frontend libraries (`htmx`, `htmx-ext-sse`, `alpine`, `trix`, `codemirror`) are vendored in `static/vendor/`. Tailwind CSS v4 runs via the standalone `tailwindcss` binary configured in `static/css/input.css`.
-3. **Embedded in-process migrations**: `db/migrations/*.sql` files are embedded into the binary via `db/migrations/embed.go` (`//go:embed *.sql`) and executed by `internal/db/migrate.go` (`MigrateUp` / `MigrateDown` / `MigrationStatus`). Both startup and DB integration tests apply these embedded migrations directly—no external `dbmate` or `psql` binary is required.
-4. **DB integration tests recreate `mailaroo_test`**: `go test ./...` (without `-short`) requires Postgres and `DATABASE_URL` or `MAILAROO_TEST_DATABASE_URL`, and drops/recreates the `mailaroo_test` database on each test. Use `go test -short ./...` for fast unit verification.
-5. **Required runtime env vars**: `MAILAROO_DATABASE_URL` and `MAILAROO_WEB_CSRF_AUTH_KEY` (base64-encoded 32-byte key; `web.Server.Routes()` panics if missing/invalid). DKIM signing and `admin dkim` commands require `MAILAROO_DKIM_ENCRYPTION_KEY` (base64-encoded 32-byte AES-256 key).
+3. **Embedded in-process migrations (Postgres + SQLite)**: `db/migrations/*.sql` (PostgreSQL) and `db/migrations/sqlite/*.sql` (SQLite) are embedded into the binary via `db/migrations/embed.go` and executed by `internal/db/migrate.go` (`MigrateUp` / `MigrateDown` / `MigrationStatus`), automatically selecting the right dialect.
+4. **DB tests run on SQLite by default and Postgres when configured**: `go test -short ./...` runs the full `internal/db` and `cmd/mailaroo` suites against temporary SQLite databases with zero external dependencies. Without `-short` (and with `DATABASE_URL` or `MAILAROO_TEST_DATABASE_URL` set to Postgres), `internal/db` also drops/recreates `mailaroo_test` and runs every test against PostgreSQL.
+5. **Runtime env vars & defaults**: `MAILAROO_DATABASE_URL` defaults to `sqlite://./data/mailaroo.db` (or set `postgres://...` for PostgreSQL). `MAILAROO_WEB_CSRF_AUTH_KEY` (base64-encoded 32-byte key) is auto-generated and persisted to `MAILAROO_WEB_CSRF_AUTH_KEY_FILE` (`./data/csrf.key`, mode `0600`) when unset on server startup (`web.Server.Routes()` still panics if `Config.Web.CSRFAuthKey` is missing/invalid). DKIM signing and `admin dkim` commands require `MAILAROO_DKIM_ENCRYPTION_KEY` (base64-encoded 32-byte AES-256 key).
 6. **Table quoting in SQL**: The users table is named `"user"` (singular, PostgreSQL reserved word) and the email references column is `"references"`. Always double-quote them in SQL.
 7. **Priority direction differs by table**: `address_mapping` uses `ORDER BY priority DESC LIMIT 1` (higher number wins); `mailbox_filter_rule` uses `ORDER BY priority ASC` (lower number runs first).
 
@@ -136,9 +136,9 @@ When adding a new configuration option, update **all** of these places:
 ## Common Task Checklists
 
 ### Adding a Database Table or Column
-1. Create `db/migrations/<YYYYMMDDHHMMSS>_<description>.sql` with `-- migrate:up` and `-- migrate:down` following naming conventions (automatically embedded via `db/migrations/embed.go`).
+1. Create `db/migrations/<YYYYMMDDHHMMSS>_<description>.sql` (PostgreSQL) **and** `db/migrations/sqlite/<YYYYMMDDHHMMSS>_<description>.sql` (SQLite) with `-- migrate:up` and `-- migrate:down` (both are automatically embedded via `db/migrations/embed.go`).
 2. Update structs in `pkg/models/`.
-3. Add methods to the narrowest interface in `internal/db/` and implement on `*db.DB`.
+3. Add methods to the narrowest interface in `internal/db/` and implement on `*db.DB` using portable SQL (`?` + `db.Rebind`, Go-generated `uuid.Must(uuid.NewV7())`, Go-passed UTC timestamps).
 4. Update any test mocks implementing that interface (e.g., `internal/pipeline/mocks_test.go`, `internal/web/*_test.go`).
 
 ### Adding a Web Feature or Page

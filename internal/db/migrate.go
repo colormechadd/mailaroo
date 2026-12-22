@@ -226,9 +226,16 @@ func getAppliedVersions(ctx context.Context, conn *sqlx.Conn, desc bool) ([]stri
 	return versions, nil
 }
 
+func (db *DB) embeddedMigrationsFS() fs.FS {
+	if db.IsSQLite() {
+		return migrations.SQLiteFS()
+	}
+	return migrations.FS
+}
+
 // MigrateUp applies all pending embedded migrations in ascending version order.
 func (db *DB) MigrateUp(ctx context.Context) ([]Migration, error) {
-	return db.MigrateUpFS(ctx, migrations.FS)
+	return db.MigrateUpFS(ctx, db.embeddedMigrationsFS())
 }
 
 // MigrateUpFS applies all pending migrations from fsys in ascending version order.
@@ -268,7 +275,7 @@ func (db *DB) MigrateUpFS(ctx context.Context, fsys fs.FS) ([]Migration, error) 
 
 // MigrateDown rolls back the most recent steps applied embedded migrations.
 func (db *DB) MigrateDown(ctx context.Context, steps int) ([]Migration, error) {
-	return db.MigrateDownFS(ctx, migrations.FS, steps)
+	return db.MigrateDownFS(ctx, db.embeddedMigrationsFS(), steps)
 }
 
 // MigrateDownFS rolls back the most recent steps applied migrations using definitions from fsys.
@@ -321,7 +328,7 @@ func (db *DB) MigrateDownFS(ctx context.Context, fsys fs.FS, steps int) ([]Migra
 
 // MigrationStatus returns the applied/pending state of all embedded migrations.
 func (db *DB) MigrationStatus(ctx context.Context) ([]MigrationStatus, error) {
-	return db.MigrationStatusFS(ctx, migrations.FS)
+	return db.MigrationStatusFS(ctx, db.embeddedMigrationsFS())
 }
 
 // MigrationStatusFS returns the applied/pending state of all migrations in fsys.

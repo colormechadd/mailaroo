@@ -1,8 +1,12 @@
 package config
 
 import (
+	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -84,6 +88,7 @@ type Config struct {
 
 	Web struct {
 		CSRFAuthKey              string `mapstructure:"CSRF_AUTH_KEY"`
+		CSRFAuthKeyFile          string `mapstructure:"CSRF_AUTH_KEY_FILE"`
 		TrustProxy               bool   `mapstructure:"TRUST_PROXY"`
 		CertFile                 string `mapstructure:"CERT_FILE"`
 		CertKeyFile              string `mapstructure:"CERT_KEY_FILE"`
@@ -102,7 +107,11 @@ func (c *Config) CSRFAuthKeyBytes() ([]byte, error) {
 	if c.Web.CSRFAuthKey == "" {
 		return nil, fmt.Errorf("WEB_CSRF_AUTH_KEY must be a base64-encoded 32-byte key")
 	}
-	key, err := base64.StdEncoding.DecodeString(c.Web.CSRFAuthKey)
+	return decodeCSRFKey(c.Web.CSRFAuthKey)
+}
+
+func decodeCSRFKey(raw string) ([]byte, error) {
+	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(raw))
 	if err != nil {
 		return nil, fmt.Errorf("WEB_CSRF_AUTH_KEY must be a valid base64-encoded 32-byte key: %w", err)
 	}
@@ -110,6 +119,76 @@ func (c *Config) CSRFAuthKeyBytes() ([]byte, error) {
 		return nil, fmt.Errorf("WEB_CSRF_AUTH_KEY must decode to 32 bytes, got %d", len(key))
 	}
 	return key, nil
+}
+
+// EnsureCSRFAuthKey returns the 32-byte CSRF key. If WEB_CSRF_AUTH_KEY is not
+// configured, it loads the key from WEB_CSRF_AUTH_KEY_FILE or generates and
+// persists a new 32-byte key with 0600 permissions, populating c.Web.CSRFAuthKey.
+func (c *Config) EnsureCSRFAuthKey() (key []byte, generated bool, keyPath string, err error) {
+	if strings.TrimSpace(c.Web.CSRFAuthKey) != "" {
+		key, err = c.CSRFAuthKeyBytes()
+		return key, false, "", err
+	}
+
+	keyPath = strings.TrimSpace(c.Web.CSRFAuthKeyFile)
+	if keyPath == "" {
+		return nil, false, "", fmt.Errorf("WEB_CSRF_AUTH_KEY must be set or WEB_CSRF_AUTH_KEY_FILE must be configured")
+	}
+
+	readExisting := func() ([]byte, error) {
+		data, readErr := os.ReadFile(keyPath)
+		if readErr != nil {
+			return nil, readErr
+		}
+		trimmed := strings.TrimSpace(string(data))
+		decoded, decErr := decodeCSRFKey(trimmed)
+		if decErr != nil {
+			return nil, fmt.Errorf("invalid CSRF auth key in %q: %w", keyPath, decErr)
+		}
+		c.Web.CSRFAuthKey = trimmed
+		return decoded, nil
+	}
+
+	key, err = readExisting()
+	if err == nil {
+		return key, false, keyPath, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, false, keyPath, err
+	}
+
+	if dir := filepath.Dir(keyPath); dir != "" && dir != "." {
+		if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
+			return nil, false, keyPath, fmt.Errorf("failed to create directory for CSRF key file %q: %w", keyPath, mkErr)
+		}
+	}
+
+	raw := make([]byte, 32)
+	if _, randErr := rand.Read(raw); randErr != nil {
+		return nil, false, keyPath, fmt.Errorf("failed to generate CSRF auth key: %w", randErr)
+	}
+	encoded := base64.StdEncoding.EncodeToString(raw)
+
+	f, openErr := os.OpenFile(keyPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if openErr != nil {
+		if errors.Is(openErr, os.ErrExist) {
+			// Another process created the file first; read its key.
+			key, err = readExisting()
+			return key, false, keyPath, err
+		}
+		return nil, false, keyPath, fmt.Errorf("failed to create CSRF key file %q: %w", keyPath, openErr)
+	}
+	_, writeErr := f.WriteString(encoded + "\n")
+	closeErr := f.Close()
+	if writeErr != nil {
+		return nil, false, keyPath, fmt.Errorf("failed to write CSRF key file %q: %w", keyPath, writeErr)
+	}
+	if closeErr != nil {
+		return nil, false, keyPath, fmt.Errorf("failed to close CSRF key file %q: %w", keyPath, closeErr)
+	}
+
+	c.Web.CSRFAuthKey = encoded
+	return raw, true, keyPath, nil
 }
 
 func (c *Config) DKIMEncryptionKeyBytes() ([]byte, error) {
@@ -144,6 +223,7 @@ func (c *Config) Sanitized() Config {
 }
 
 func LoadConfig() (*Config, error) {
+	viper.SetDefault("DATABASE_URL", "sqlite://./data/mailaroo.db")
 	viper.SetDefault("LOG.LEVEL", "info")
 	viper.SetDefault("LOG.FORMAT", "text")
 	viper.SetDefault("SPAM.RBL_SERVERS", []string{"zen.spamhaus.org"})
@@ -151,6 +231,7 @@ func LoadConfig() (*Config, error) {
 	viper.SetDefault("SPAM.QUARANTINE_THRESHOLD", 5.0)
 
 	viper.SetDefault("WEB_PORT", 8080)
+	viper.SetDefault("WEB.CSRF_AUTH_KEY_FILE", "./data/csrf.key")
 	viper.SetDefault("WEB.TRUST_PROXY", false)
 	viper.SetDefault("WEB.CERT_FILE", "")
 	viper.SetDefault("WEB.CERT_KEY_FILE", "")
@@ -194,6 +275,7 @@ func LoadConfig() (*Config, error) {
 	viper.AutomaticEnv()
 	viper.BindEnv("DATABASE_URL")
 	viper.BindEnv("WEB.CSRF_AUTH_KEY")
+	viper.BindEnv("WEB.CSRF_AUTH_KEY_FILE")
 	viper.BindEnv("WEB.TRUST_PROXY")
 	viper.BindEnv("WEB.CERT_FILE")
 	viper.BindEnv("WEB.CERT_KEY_FILE")
@@ -287,14 +369,17 @@ func UnhideFlags(fs *pflag.FlagSet) {
 }
 
 func BindFlags(fs *pflag.FlagSet) {
-	fs.String("database-url", "", "Database connection URL")
+	fs.String("database-url", "sqlite://./data/mailaroo.db", "Database connection URL (sqlite://path/to/mailaroo.db or postgres://...)")
 	viper.BindPFlag("DATABASE_URL", fs.Lookup("database-url"))
 
 	fs.Int("web-port", 8080, "Web server port")
 	viper.BindPFlag("WEB_PORT", fs.Lookup("web-port"))
 
-	fs.String("web-csrf-auth-key", "", "Base64-encoded 32-byte key for CSRF protection")
+	fs.String("web-csrf-auth-key", "", "Base64-encoded 32-byte key for CSRF protection (auto-generated and stored in --web-csrf-auth-key-file when unset)")
 	viper.BindPFlag("WEB.CSRF_AUTH_KEY", fs.Lookup("web-csrf-auth-key"))
+
+	fs.String("web-csrf-auth-key-file", "./data/csrf.key", "Path to auto-generated CSRF auth key file when --web-csrf-auth-key is not set")
+	viper.BindPFlag("WEB.CSRF_AUTH_KEY_FILE", fs.Lookup("web-csrf-auth-key-file"))
 
 	fs.String("web-cert-file", "", "Certificate file for web application")
 	viper.BindPFlag("WEB.CERT_FILE", fs.Lookup("web-cert-file"))

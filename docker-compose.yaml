@@ -5,7 +5,8 @@ services:
     environment:
       MAILAROO_DATABASE_URL: postgres://${DB_USER:-mailaroo}:${DB_PASS:-mailaroo_pass}@db:5432/${DB_NAME:-mailaroo}?sslmode=disable
       MAILAROO_WEB_PORT: 8080
-      MAILAROO_WEB_CSRF_AUTH_KEY: ${MAILAROO_WEB_CSRF_AUTH_KEY:?Set MAILAROO_WEB_CSRF_AUTH_KEY (generate with openssl rand -base64 32)}
+      MAILAROO_WEB_CSRF_AUTH_KEY: ${MAILAROO_WEB_CSRF_AUTH_KEY:-}
+      MAILAROO_WEB_CSRF_AUTH_KEY_FILE: /app/data/csrf.key
       # MAILAROO_WEB_BASE_URL: https://mail.example.com
       MAILAROO_LOG_LEVEL: info
       MAILAROO_STORAGE_TYPE: local

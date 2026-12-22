@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"io"
+	"io/fs"
 	"strings"
 	"sync"
 	"testing"
@@ -18,20 +19,27 @@ import (
 )
 
 func TestLoadEmbeddedMigrations(t *testing.T) {
-	list, err := LoadMigrations(migrations.FS)
-	require.NoError(t, err)
-	require.NotEmpty(t, list)
+	for name, fsys := range map[string]fs.FS{
+		"postgres": migrations.FS,
+		"sqlite":   migrations.SQLiteFS(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			list, err := LoadMigrations(fsys)
+			require.NoError(t, err)
+			require.NotEmpty(t, list)
 
-	for i, m := range list {
-		assert.NotEmpty(t, m.Version, "migration %d missing version", i)
-		assert.NotEmpty(t, m.Name, "migration %d missing name", i)
-		assert.NotEmpty(t, m.Up, "migration %s_%s missing up SQL", m.Version, m.Name)
-		assert.NotEmpty(t, m.Down, "migration %s_%s missing down SQL", m.Version, m.Name)
-		assert.True(t, m.UpTx, "migration %s_%s should run in transaction by default", m.Version, m.Name)
-		assert.True(t, m.DownTx, "migration %s_%s down should run in transaction by default", m.Version, m.Name)
-		if i > 0 {
-			assert.Less(t, list[i-1].Version, m.Version, "migrations must be sorted ascending")
-		}
+			for i, m := range list {
+				assert.NotEmpty(t, m.Version, "migration %d missing version", i)
+				assert.NotEmpty(t, m.Name, "migration %d missing name", i)
+				assert.NotEmpty(t, m.Up, "migration %s_%s missing up SQL", m.Version, m.Name)
+				assert.NotEmpty(t, m.Down, "migration %s_%s missing down SQL", m.Version, m.Name)
+				assert.True(t, m.UpTx, "migration %s_%s should run in transaction by default", m.Version, m.Name)
+				assert.True(t, m.DownTx, "migration %s_%s down should run in transaction by default", m.Version, m.Name)
+				if i > 0 {
+					assert.Less(t, list[i-1].Version, m.Version, "migrations must be sorted ascending")
+				}
+			}
+		})
 	}
 }
 
@@ -108,54 +116,53 @@ func TestLoadMigrations_Errors(t *testing.T) {
 }
 
 func TestMigrateUpDownAndStatus(t *testing.T) {
-	database, cleanup := setupTestDB(t)
-	defer cleanup()
+	forEachTestDB(t, func(t *testing.T, database *DB) {
+		ctx := context.Background()
 
-	ctx := context.Background()
+		// All embedded migrations should already be applied by setupTestDB.
+		statuses, err := database.MigrationStatus(ctx)
+		require.NoError(t, err)
+		require.NotEmpty(t, statuses)
+		for _, s := range statuses {
+			assert.True(t, s.Applied, "expected migration %s_%s to be applied", s.Version, s.Name)
+		}
 
-	// All embedded migrations should already be applied by setupTestDB.
-	statuses, err := database.MigrationStatus(ctx)
-	require.NoError(t, err)
-	require.NotEmpty(t, statuses)
-	for _, s := range statuses {
-		assert.True(t, s.Applied, "expected migration %s_%s to be applied", s.Version, s.Name)
-	}
+		// Re-running MigrateUp should be a no-op.
+		applied, err := database.MigrateUp(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, applied)
 
-	// Re-running MigrateUp should be a no-op.
-	applied, err := database.MigrateUp(ctx)
-	require.NoError(t, err)
-	assert.Empty(t, applied)
+		// Roll back the latest migration and verify status.
+		last := statuses[len(statuses)-1]
+		rolledBack, err := database.MigrateDown(ctx, 1)
+		require.NoError(t, err)
+		require.Len(t, rolledBack, 1)
+		assert.Equal(t, last.Version, rolledBack[0].Version)
 
-	// Roll back the latest migration and verify status.
-	last := statuses[len(statuses)-1]
-	rolledBack, err := database.MigrateDown(ctx, 1)
-	require.NoError(t, err)
-	require.Len(t, rolledBack, 1)
-	assert.Equal(t, last.Version, rolledBack[0].Version)
+		statusesAfterDown, err := database.MigrationStatus(ctx)
+		require.NoError(t, err)
+		assert.False(t, statusesAfterDown[len(statusesAfterDown)-1].Applied)
 
-	statusesAfterDown, err := database.MigrationStatus(ctx)
-	require.NoError(t, err)
-	assert.False(t, statusesAfterDown[len(statusesAfterDown)-1].Applied)
+		// Re-apply it.
+		reapplied, err := database.MigrateUp(ctx)
+		require.NoError(t, err)
+		require.Len(t, reapplied, 1)
+		assert.Equal(t, last.Version, reapplied[0].Version)
 
-	// Re-apply it.
-	reapplied, err := database.MigrateUp(ctx)
-	require.NoError(t, err)
-	require.Len(t, reapplied, 1)
-	assert.Equal(t, last.Version, reapplied[0].Version)
+		// Verify failed migration rolls back cleanly without recording version.
+		badFS := fstest.MapFS{
+			"99999999999999_broken.sql": &fstest.MapFile{
+				Data: []byte("-- migrate:up\nCREATE TABLE tmp_should_rollback (id int);\nTHIS IS INVALID SQL;\n-- migrate:down\nDROP TABLE tmp_should_rollback;\n"),
+			},
+		}
+		_, err = database.MigrateUpFS(ctx, badFS)
+		require.Error(t, err)
 
-	// Verify failed migration rolls back cleanly without recording version.
-	badFS := fstest.MapFS{
-		"99999999999999_broken.sql": &fstest.MapFile{
-			Data: []byte("-- migrate:up\nCREATE TABLE tmp_should_rollback (id int);\nTHIS IS INVALID SQL;\n-- migrate:down\nDROP TABLE tmp_should_rollback;\n"),
-		},
-	}
-	_, err = database.MigrateUpFS(ctx, badFS)
-	require.Error(t, err)
-
-	var count int
-	err = database.GetContext(ctx, &count, "SELECT COUNT(*) FROM schema_migrations WHERE version = '99999999999999'")
-	require.NoError(t, err)
-	assert.Equal(t, 0, count)
+		var count int
+		err = database.GetContext(ctx, &count, "SELECT COUNT(*) FROM schema_migrations WHERE version = '99999999999999'")
+		require.NoError(t, err)
+		assert.Equal(t, 0, count)
+	})
 }
 
 // --- In-memory sql/driver fake for unit-testing MigrateUp/Down/Status without Postgres ---
@@ -314,7 +321,7 @@ func openFakeMigrationDB(t *testing.T) (*DB, *fakeMigState) {
 	require.NoError(t, err)
 	t.Cleanup(func() { rawDB.Close() })
 
-	return &DB{sqlx.NewDb(rawDB, "fake_mig_driver")}, fakeState
+	return &DB{DB: sqlx.NewDb(rawDB, "fake_mig_driver"), dialect: DialectSQLite}, fakeState
 }
 
 func TestMigrateExecutionFlow_Unit(t *testing.T) {

@@ -3,8 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"os"
-	"strings"
+	"path/filepath"
 	"testing"
 
 	"github.com/colormechadd/mailaroo/internal/config"
@@ -12,9 +11,8 @@ import (
 	"github.com/colormechadd/mailaroo/pkg/auth"
 	"github.com/colormechadd/mailaroo/pkg/models"
 	"github.com/google/uuid"
-	"github.com/jmoiron/sqlx"
-	_ "github.com/lib/pq"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // executeCommand is a helper to run a cobra command and capture output
@@ -31,54 +29,19 @@ func executeCommand(args ...string) (string, error) {
 func setupCLITestDB(t *testing.T) (*db.DB, func()) {
 	t.Helper()
 
-	if testing.Short() {
-		t.Skip("skipping DB integration test in short mode")
-	}
+	testURL := "sqlite://" + filepath.Join(t.TempDir(), "mailaroo_test_cli.db")
 
-	devURL := os.Getenv("DATABASE_URL")
-	if devURL == "" {
-		t.Skipf("DATABASE_URL must be set for CLI tests")
-	}
-	devURL = os.ExpandEnv(devURL)
-	testURL := strings.Replace(devURL, "/mailaroo?", "/mailaroo_test_cli?", 1)
-	if !strings.Contains(testURL, "sslmode=") {
-		if strings.Contains(testURL, "?") {
-			testURL += "&sslmode=disable"
-		} else {
-			testURL += "?sslmode=disable"
-		}
-	}
-
-	// 1. Create the test database if it doesn't exist
-	adminURL := strings.Replace(testURL, "/mailaroo_test_cli?", "/postgres?", 1)
-	adminDB, err := sqlx.Connect("postgres", adminURL)
-	if err != nil {
-		t.Skipf("skipping DB integration test: failed to connect to postgres: %v", err)
-	}
-	_, _ = adminDB.Exec("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'mailaroo_test_cli' AND pid <> pg_backend_pid()")
-	_, _ = adminDB.Exec("DROP DATABASE IF EXISTS mailaroo_test_cli")
-	_, err = adminDB.Exec("CREATE DATABASE mailaroo_test_cli")
-	if err != nil {
-		t.Fatalf("failed to create test database: %v", err)
-	}
-	adminDB.Close()
-
-	os.Setenv("MAILAROO_DATABASE_URL", testURL)
-	os.Setenv("DATABASE_URL", testURL)
+	t.Setenv("MAILAROO_DATABASE_URL", testURL)
+	t.Setenv("DATABASE_URL", testURL)
 
 	database, err := db.Connect(testURL)
-	if err != nil {
-		t.Fatalf("failed to connect to test db: %v", err)
-	}
+	require.NoError(t, err)
 
-	// 2. Run embedded migrations in-process
-	if _, err := database.MigrateUp(context.Background()); err != nil {
-		database.Close()
-		t.Fatalf("in-process migration failed: %v", err)
-	}
+	_, err = database.MigrateUp(context.Background())
+	require.NoError(t, err)
 
-	// Re-load config
-	cfg, _ = config.LoadConfig()
+	cfg, err = config.LoadConfig()
+	require.NoError(t, err)
 
 	return database, func() {
 		database.Close()
@@ -132,7 +95,7 @@ func TestAdminMailboxCommands(t *testing.T) {
 	ctx := context.Background()
 
 	// Seed user
-	userID := uuid.New()
+	userID := uuid.Must(uuid.NewV7())
 	user := &models.User{
 		ID:           userID,
 		Username:     "mailboxuser",
@@ -149,7 +112,7 @@ func TestAdminMailboxCommands(t *testing.T) {
 
 		// Verify in DB
 		var count int
-		err = database.GetContext(ctx, &count, "SELECT COUNT(*) FROM mailbox m JOIN mailbox_user mu ON mu.mailbox_id = m.id WHERE mu.user_id = $1 AND m.name = 'Work'", user.ID)
+		err = database.GetContext(ctx, &count, database.Rebind("SELECT COUNT(*) FROM mailbox m JOIN mailbox_user mu ON mu.mailbox_id = m.id WHERE mu.user_id = ? AND m.name = 'Work'"), user.ID)
 		assert.NoError(t, err)
 		assert.Equal(t, 1, count)
 	})
@@ -165,7 +128,7 @@ func TestAdminMailboxCommands(t *testing.T) {
 
 		// Verify in DB
 		var pattern string
-		err = database.GetContext(ctx, &pattern, "SELECT address_pattern FROM address_mapping WHERE mailbox_id = $1", mailboxID)
+		err = database.GetContext(ctx, &pattern, database.Rebind("SELECT address_pattern FROM address_mapping WHERE mailbox_id = ?"), mailboxID)
 		assert.NoError(t, err)
 		assert.Equal(t, `.*@work.com`, pattern)
 	})
@@ -178,7 +141,7 @@ func TestAdminSendingAddressCommands(t *testing.T) {
 	ctx := context.Background()
 
 	// Seed user
-	userID := uuid.New()
+	userID := uuid.Must(uuid.NewV7())
 	user := &models.User{
 		ID:           userID,
 		Username:     "sauser",
@@ -190,7 +153,7 @@ func TestAdminSendingAddressCommands(t *testing.T) {
 
 	t.Run("sending-address add", func(t *testing.T) {
 		// First create a mailbox
-		mbID := uuid.New()
+		mbID := uuid.Must(uuid.NewV7())
 		err := database.CreateMailbox(ctx, &models.Mailbox{ID: mbID, Name: "Inbox"}, user.ID)
 		assert.NoError(t, err)
 
@@ -200,7 +163,7 @@ func TestAdminSendingAddressCommands(t *testing.T) {
 
 		// Verify in DB
 		var count int
-		err = database.GetContext(ctx, &count, "SELECT COUNT(*) FROM sending_address WHERE user_id = $1 AND address = 'me@example.com'", user.ID)
+		err = database.GetContext(ctx, &count, database.Rebind("SELECT COUNT(*) FROM sending_address WHERE user_id = ? AND address = 'me@example.com'"), user.ID)
 		assert.NoError(t, err)
 		assert.Equal(t, 1, count)
 	})
@@ -222,7 +185,7 @@ func TestAdminSendingAddressCommands(t *testing.T) {
 
 		// Verify in DB
 		var isActive bool
-		err = database.GetContext(ctx, &isActive, "SELECT is_active FROM sending_address WHERE id = $1", saID)
+		err = database.GetContext(ctx, &isActive, database.Rebind("SELECT is_active FROM sending_address WHERE id = ?"), saID)
 		assert.NoError(t, err)
 		assert.False(t, isActive)
 	})

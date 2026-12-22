@@ -9,7 +9,7 @@ import (
 
 	"github.com/colormechadd/mailaroo/pkg/models"
 	"github.com/google/uuid"
-	"github.com/lib/pq"
+	"github.com/jmoiron/sqlx"
 )
 
 // InsertOutboundJob enqueues a new outbound delivery job and returns it.
@@ -19,13 +19,16 @@ func (db *DB) InsertOutboundJob(ctx context.Context, emailID *uuid.UUID, fromAdd
 		return nil, fmt.Errorf("failed to marshal recipients: %w", err)
 	}
 
+	id := uuid.Must(uuid.NewV7())
+	now := time.Now().UTC()
+
 	var job models.OutboundJob
 	var recipientsRaw []byte
-	err = db.QueryRowContext(ctx, `
-		INSERT INTO outbound_job (email_id, from_address, recipients, raw_message)
-		VALUES ($1, $2, $3, $4)
+	err = db.QueryRowContext(ctx, db.Rebind(`
+		INSERT INTO outbound_job (id, email_id, from_address, recipients, raw_message, next_attempt_datetime, create_datetime, update_datetime)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		RETURNING id, email_id, from_address, recipients, raw_message, status, attempt_count, max_attempts, last_error, next_attempt_datetime, delivery_datetime
-	`, emailID, fromAddress, recipientsJSON, rawMessage).Scan(
+	`), id, emailID, fromAddress, string(recipientsJSON), rawMessage, now, now, now).Scan(
 		&job.ID, &job.EmailID, &job.FromAddress, &recipientsRaw, &job.RawMessage,
 		&job.Status, &job.AttemptCount, &job.MaxAttempts, &job.LastError,
 		&job.NextAttemptDatetime, &job.DeliveryDatetime,
@@ -39,7 +42,7 @@ func (db *DB) InsertOutboundJob(ctx context.Context, emailID *uuid.UUID, fromAdd
 	return &job, nil
 }
 
-// outboundJobRow is a scan target that handles the JSONB recipients column.
+// outboundJobRow is a scan target that handles the JSON/JSONB recipients column.
 type outboundJobRow struct {
 	ID                  uuid.UUID             `db:"id"`
 	EmailID             *uuid.UUID            `db:"email_id"`
@@ -81,15 +84,20 @@ func (db *DB) ClaimOutboundJobs(ctx context.Context, limit int) ([]models.Outbou
 	}
 	defer tx.Rollback()
 
-	var rows []outboundJobRow
-	err = tx.SelectContext(ctx, &rows, `
+	now := time.Now().UTC()
+	selectQuery := `
 		SELECT id, email_id, from_address, recipients, raw_message, status, attempt_count, max_attempts, last_error, next_attempt_datetime, delivery_datetime
 		FROM outbound_job
-		WHERE status IN ('QUEUED', 'DEFERRED') AND next_attempt_datetime <= NOW()
+		WHERE status IN ('QUEUED', 'DEFERRED') AND next_attempt_datetime <= ?
 		ORDER BY next_attempt_datetime ASC
-		LIMIT $1
-		FOR UPDATE SKIP LOCKED
-	`, limit)
+		LIMIT ?
+	`
+	if db.IsPostgres() {
+		selectQuery += " FOR UPDATE SKIP LOCKED"
+	}
+
+	var rows []outboundJobRow
+	err = tx.SelectContext(ctx, &rows, tx.Rebind(selectQuery), now, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -101,11 +109,15 @@ func (db *DB) ClaimOutboundJobs(ctx context.Context, limit int) ([]models.Outbou
 	for i, r := range rows {
 		ids[i] = r.ID
 	}
-	_, err = tx.ExecContext(ctx,
-		`UPDATE outbound_job SET status = 'SENDING', update_datetime = NOW() WHERE id = ANY($1)`,
-		pq.Array(ids),
+
+	updateQuery, updateArgs, err := sqlx.In(
+		`UPDATE outbound_job SET status = 'SENDING', update_datetime = ? WHERE id IN (?)`,
+		now, ids,
 	)
 	if err != nil {
+		return nil, err
+	}
+	if _, err = tx.ExecContext(ctx, tx.Rebind(updateQuery), updateArgs...); err != nil {
 		return nil, err
 	}
 
@@ -125,47 +137,48 @@ func (db *DB) ClaimOutboundJobs(ctx context.Context, limit int) ([]models.Outbou
 }
 
 func (db *DB) UpdateOutboundJobDelivered(ctx context.Context, id uuid.UUID) error {
-	_, err := db.ExecContext(ctx, `
+	now := time.Now().UTC()
+	_, err := db.ExecContext(ctx, db.Rebind(`
 		UPDATE outbound_job
-		SET status = 'DELIVERED', delivery_datetime = NOW(), update_datetime = NOW()
-		WHERE id = $1
-	`, id)
+		SET status = 'DELIVERED', delivery_datetime = ?, update_datetime = ?
+		WHERE id = ?
+	`), now, now, id)
 	return err
 }
 
 func (db *DB) UpdateOutboundJobFailed(ctx context.Context, id uuid.UUID, lastError string) error {
-	_, err := db.ExecContext(ctx, `
+	_, err := db.ExecContext(ctx, db.Rebind(`
 		UPDATE outbound_job
-		SET status = 'FAILED', last_error = $2, update_datetime = NOW()
-		WHERE id = $1
-	`, id, lastError)
+		SET status = 'FAILED', last_error = ?, update_datetime = ?
+		WHERE id = ?
+	`), lastError, time.Now().UTC(), id)
 	return err
 }
 
 func (db *DB) InsertOutboundJobAttempt(ctx context.Context, jobID uuid.UUID, attemptNumber int, outcome string, serverResponse *string) error {
-	_, err := db.ExecContext(ctx, `
-		INSERT INTO outbound_job_attempt (job_id, attempt_number, outcome, server_response)
-		VALUES ($1, $2, $3, $4)
-	`, jobID, attemptNumber, outcome, serverResponse)
+	_, err := db.ExecContext(ctx, db.Rebind(`
+		INSERT INTO outbound_job_attempt (id, job_id, attempt_number, outcome, server_response, attempt_datetime)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`), uuid.Must(uuid.NewV7()), jobID, attemptNumber, outcome, serverResponse, time.Now().UTC())
 	return err
 }
 
 func (db *DB) UpdateOutboundJobDeferred(ctx context.Context, id uuid.UUID, lastError string, attemptCount int, nextAttemptAt time.Time) error {
-	_, err := db.ExecContext(ctx, `
+	_, err := db.ExecContext(ctx, db.Rebind(`
 		UPDATE outbound_job
-		SET status = 'DEFERRED', last_error = $2, attempt_count = $3, next_attempt_datetime = $4, update_datetime = NOW()
-		WHERE id = $1
-	`, id, lastError, attemptCount, nextAttemptAt)
+		SET status = 'DEFERRED', last_error = ?, attempt_count = ?, next_attempt_datetime = ?, update_datetime = ?
+		WHERE id = ?
+	`), lastError, attemptCount, nextAttemptAt.UTC(), time.Now().UTC(), id)
 	return err
 }
 
 func (db *DB) GetOutboundJobByID(ctx context.Context, id uuid.UUID) (*models.OutboundJob, error) {
 	var row outboundJobRow
-	err := db.GetContext(ctx, &row, `
+	err := db.GetContext(ctx, &row, db.Rebind(`
 		SELECT id, email_id, from_address, recipients, raw_message, status, attempt_count, max_attempts, last_error, next_attempt_datetime, delivery_datetime
 		FROM outbound_job
-		WHERE id = $1
-	`, id)
+		WHERE id = ?
+	`), id)
 	if err != nil {
 		return nil, err
 	}
@@ -178,12 +191,12 @@ func (db *DB) GetOutboundJobByID(ctx context.Context, id uuid.UUID) (*models.Out
 
 func (db *DB) GetOutboundJobsByEmailID(ctx context.Context, emailID uuid.UUID) ([]models.OutboundJob, error) {
 	var rows []outboundJobRow
-	err := db.SelectContext(ctx, &rows, `
+	err := db.SelectContext(ctx, &rows, db.Rebind(`
 		SELECT id, email_id, from_address, recipients, raw_message, status, attempt_count, max_attempts, last_error, next_attempt_datetime, delivery_datetime
 		FROM outbound_job
-		WHERE email_id = $1
+		WHERE email_id = ?
 		ORDER BY id ASC
-	`, emailID)
+	`), emailID)
 	if err != nil {
 		return nil, err
 	}
@@ -223,12 +236,12 @@ func (r *outboundJobAttemptRow) toModel() models.OutboundJobAttempt {
 
 func (db *DB) GetOutboundJobAttemptsByJobID(ctx context.Context, jobID uuid.UUID) ([]models.OutboundJobAttempt, error) {
 	var rows []outboundJobAttemptRow
-	err := db.SelectContext(ctx, &rows, `
+	err := db.SelectContext(ctx, &rows, db.Rebind(`
 		SELECT id, job_id, attempt_number, outcome, server_response, attempt_datetime
 		FROM outbound_job_attempt
-		WHERE job_id = $1
+		WHERE job_id = ?
 		ORDER BY attempt_number ASC
-	`, jobID)
+	`), jobID)
 	if err != nil {
 		return nil, err
 	}

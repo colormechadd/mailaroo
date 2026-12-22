@@ -30,8 +30,8 @@ MAILAROO is configured via environment variables (prefixed with `MAILAROO_`), a 
 
 | Variable | Description |
 | --- | --- |
-| `MAILAROO_DATABASE_URL` | PostgreSQL connection URL. |
-| `MAILAROO_WEB_CSRF_AUTH_KEY` | Base64-encoded 32-byte random key (`openssl rand -base64 32`). Used for CSRF protection and deriving the image proxy HMAC key. |
+| `MAILAROO_DATABASE_URL` | Database connection URL (`sqlite://./data/mailaroo.db` by default, or `postgres://...` for PostgreSQL). |
+| `MAILAROO_WEB_CSRF_AUTH_KEY` | Base64-encoded 32-byte random key (`openssl rand -base64 32`). Used for CSRF protection and deriving the image proxy HMAC key. Auto-generated and saved to `MAILAROO_WEB_CSRF_AUTH_KEY_FILE` (`./data/csrf.key`) when unset. |
 | `MAILAROO_DKIM_ENCRYPTION_KEY` | Base64-encoded 32-byte AES-256 key required for DKIM key generation, storage, and outbound signing. |
 
 ## Web Server & Reverse Proxy

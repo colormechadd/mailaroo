@@ -4,20 +4,19 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/lib/pq"
 )
 
 type User struct {
-	ID              uuid.UUID      `db:"id" json:"id"`
-	Username        string         `db:"username" json:"username"`
-	PasswordHash    string         `db:"password_hash" json:"-"`
-	RecoveryEmail   string         `db:"recovery_email" json:"recovery_email"`
-	IsActive        bool           `db:"is_active" json:"is_active"`
-	IsAdmin         bool           `db:"is_admin" json:"is_admin"`
-	TOTPEnabled     bool           `db:"totp_enabled" json:"totp_enabled"`
-	TOTPSecret      *string        `db:"totp_secret" json:"-"`
-	TOTPBackupCodes pq.StringArray `db:"totp_backup_codes" json:"-"`
-	CustomCSS       string         `db:"custom_css" json:"custom_css"`
+	ID              uuid.UUID   `db:"id" json:"id"`
+	Username        string      `db:"username" json:"username"`
+	PasswordHash    string      `db:"password_hash" json:"-"`
+	RecoveryEmail   string      `db:"recovery_email" json:"recovery_email"`
+	IsActive        bool        `db:"is_active" json:"is_active"`
+	IsAdmin         bool        `db:"is_admin" json:"is_admin"`
+	TOTPEnabled     bool        `db:"totp_enabled" json:"totp_enabled"`
+	TOTPSecret      *string     `db:"totp_secret" json:"-"`
+	TOTPBackupCodes StringArray `db:"totp_backup_codes" json:"-"`
+	CustomCSS       string      `db:"custom_css" json:"custom_css"`
 }
 
 type WebmailSession struct {

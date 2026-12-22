@@ -1,6 +1,6 @@
 # MAILAROO
 
-MAILAROO is an all-in-one, self-hosted email platform built in Go. A single binary combines an inbound and submission SMTP server, a multi-stage validation and filtering pipeline, an outbound DKIM-signing delivery queue, pluggable blob storage, and a real-time webmail and administration UI backed by PostgreSQL.
+MAILAROO is an all-in-one, self-hosted email platform built in Go. A single binary combines an inbound and submission SMTP server, a multi-stage validation and filtering pipeline, an outbound DKIM-signing delivery queue, pluggable blob storage, and a real-time webmail and administration UI backed by either embedded SQLite or PostgreSQL.
 
 ## Features
 
@@ -31,7 +31,7 @@ MAILAROO is an all-in-one, self-hosted email platform built in Go. A single bina
 ## Tech Stack
 
 - **Backend**: Go 1.27 (`chi`, `sqlx`, `cobra`, `viper`, `log/slog`)
-- **Database**: PostgreSQL 18 with embedded in-process SQL migrations and UUIDv7 primary keys
+- **Database**: Embedded SQLite (pure Go, WAL + FTS5, zero external dependencies) or PostgreSQL 18, with embedded in-process SQL migrations and UUIDv7 primary keys
 - **Frontend**: Templ, HTMX (with SSE), Alpine.js, Tailwind CSS v4 (standalone CLI, no Node/npm build step)
 - **Email Protocols**: `emersion/go-smtp`, `emersion/go-message`, `emersion/go-msgauth`, `emersion/go-sasl`
 - **Security**: Argon2id, TOTP (`pquerna/otp`), `gorilla/csrf`, `bluemonday`
@@ -184,7 +184,7 @@ MAILAROO can be configured using environment variables (prefixed with `MAILAROO_
 
 | Environment Variable | CLI Flag | Default | Description |
 | --- | --- | --- | --- |
-| `MAILAROO_DATABASE_URL` | `--database-url` | *(required)* | PostgreSQL connection URL (e.g. `postgres://user:pass@localhost:5432/mailaroo?sslmode=disable`). |
+| `MAILAROO_DATABASE_URL` | `--database-url` | `sqlite://./data/mailaroo.db` | Database connection URL. Supports embedded SQLite (`sqlite://./data/mailaroo.db`, `sqlite:///var/lib/mailaroo/mailaroo.db`) or PostgreSQL (`postgres://user:pass@localhost:5432/mailaroo?sslmode=disable`). |
 | `MAILAROO_LOG_LEVEL` | `--log-level` | `info` | Log verbosity: `debug`, `info`, `warn`, or `error`. |
 | `MAILAROO_LOG_FORMAT` | `--log-format` | `text` | Log output format: `text` or `json`. |
 | *(CLI only)* | `--skip-migrations` | `false` | Skip running embedded database migrations automatically on startup. |
@@ -194,7 +194,8 @@ MAILAROO can be configured using environment variables (prefixed with `MAILAROO_
 | Environment Variable | CLI Flag | Default | Description |
 | --- | --- | --- | --- |
 | `MAILAROO_WEB_PORT` | `--web-port` | `8080` | Port for the webmail and admin HTTP(S) server. |
-| `MAILAROO_WEB_CSRF_AUTH_KEY` | `--web-csrf-auth-key` | *(required)* | Base64-encoded 32-byte key (`openssl rand -base64 32`) used for CSRF protection and deriving the image proxy HMAC key. |
+| `MAILAROO_WEB_CSRF_AUTH_KEY` | `--web-csrf-auth-key` | *(auto-generated)* | Base64-encoded 32-byte key (`openssl rand -base64 32`) used for CSRF protection and deriving the image proxy HMAC key. When unset, auto-generated on first run and persisted to `MAILAROO_WEB_CSRF_AUTH_KEY_FILE`. |
+| `MAILAROO_WEB_CSRF_AUTH_KEY_FILE` | `--web-csrf-auth-key-file` | `./data/csrf.key` | File path (created with `0600` permissions) used to store and reload the auto-generated CSRF auth key when `MAILAROO_WEB_CSRF_AUTH_KEY` is unset. |
 | `MAILAROO_WEB_TRUST_PROXY` | `--web-trust-proxy` | `false` | Trust `X-Forwarded-For` / `X-Real-IP` headers and enable secure cookies behind a trusted reverse proxy (nginx, Caddy, Traefik). Leave `false` when exposed directly. |
 | `MAILAROO_WEB_CERT_FILE` | `--web-cert-file` | *(empty)* | Path to TLS certificate file to serve the web UI directly over HTTPS. |
 | `MAILAROO_WEB_CERT_KEY_FILE` | `--web-cert-key-file` | *(empty)* | Path to TLS private key file to serve the web UI directly over HTTPS. |

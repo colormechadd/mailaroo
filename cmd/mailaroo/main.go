@@ -189,10 +189,15 @@ func runServe() {
 
 	hub := web.NewHub()
 
-	csrfKey, err := cfg.CSRFAuthKeyBytes()
+	csrfKey, csrfGenerated, csrfKeyPath, err := cfg.EnsureCSRFAuthKey()
 	if err != nil {
 		slog.Error("invalid CSRF auth key", "error", err)
 		os.Exit(1)
+	}
+	if csrfGenerated {
+		slog.Info("Generated and saved CSRF auth key", "path", csrfKeyPath)
+	} else if csrfKeyPath != "" {
+		slog.Info("Loaded CSRF auth key from file", "path", csrfKeyPath)
 	}
 	proxyKey, err := proxy.DeriveKey(csrfKey)
 	if err != nil {

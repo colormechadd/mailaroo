@@ -4,11 +4,12 @@ Applies to `internal/db/`, `db/migrations/`, and `db/postgres.sql`.
 
 ## Schema & Migration Rules
 
-1. **PostgreSQL 18 + Embedded In-Process Migrations + `sqlx`**:
-   - Migrations live in `db/migrations/<YYYYMMDDHHMMSS>_<name>.sql` with `-- migrate:up` and `-- migrate:down` blocks (optional `transaction:false` supported on either directive).
-   - They are embedded into the binary via `db/migrations/embed.go` and executed by `internal/db/migrate.go` (`MigrateUp`, `MigrateDown`, `MigrationStatus`), tracking applied versions in `schema_migrations` (compatible with existing `dbmate`-migrated databases).
+1. **Dual-Dialect Support (SQLite + PostgreSQL 18) + Embedded Migrations + `sqlx`**:
+   - PostgreSQL migrations live in `db/migrations/<YYYYMMDDHHMMSS>_<name>.sql`; SQLite migrations live in `db/migrations/sqlite/<YYYYMMDDHHMMSS>_<name>.sql`. Both use `-- migrate:up` and `-- migrate:down` blocks (optional `transaction:false` supported on either directive).
+   - They are embedded into the binary via `db/migrations/embed.go` and executed by `internal/db/migrate.go` (`MigrateUp`, `MigrateDown`, `MigrationStatus`), automatically selecting the right dialect and tracking applied versions in `schema_migrations`.
+   - `db.Connect` auto-detects SQLite (`sqlite://...`, `file:...`, `:memory:`) vs PostgreSQL (`postgres://...`). SQLite connections enable `WAL`, `foreign_keys=ON`, `busy_timeout=5000`, `synchronous=NORMAL`, `_txlock=immediate`, `_time_format=sqlite`, `_timezone=UTC`, and `SetMaxOpenConns(1)` to serialize in-process writes cleanly without `SQLITE_BUSY`.
 2. **Test Database Setup**:
-   - `internal/db/test_helper_test.go` creates `mailaroo_test` and runs `db.MigrateUp` directly using the embedded migrations.
+   - `internal/db/test_helper_test.go` provides `forEachTestDB`, which always runs every test against a temporary SQLite database (even in `-short` mode) and also runs against PostgreSQL (`mailaroo_test`) when `!testing.Short()` and a Postgres URL is configured.
 3. **Naming Conventions**:
    - **Singular table names**: `user`, `mailbox`, `email`, `thread`, `contact`, `draft`, `ingestion`, `ingestion_step`, `outbound_job`, etc.
    - **Present-tense `_datetime` timestamps**: `create_datetime`, `update_datetime`, `receive_datetime`, `read_datetime`, `star_datetime`, `expires_datetime`, `delivery_datetime`, `attempt_datetime`, `next_attempt_datetime`, `purged_datetime`. Use `timestamp with time zone`.
@@ -36,11 +37,12 @@ When adding a query, add its method to the narrowest sub-interface and update an
 ## Query Patterns & Subtle Details
 
 - **Transactions**: Use `db.WithTx(ctx, func(tx *sqlx.Tx) error { ... })` (`internal/db/db.go`) for multi-statement writes; it handles rollback on error/panic and commit on success.
-- **Regex matching in Postgres**: Both `address_mapping` (`mail_db.go`) and `mailbox_block_rule` (`pipeline_db.go`) evaluate patterns in PostgreSQL using `$1 ~* address_pattern` (POSIX case-insensitive regex, not Go RE2). Validate user-provided patterns against PostgreSQL (`SELECT '' ~* $1`) before saving.
+- **Portability conventions**: Always use `?` placeholders with `db.Rebind(...)` / `tx.Rebind(...)`, generate UUIDv7 IDs in Go (`uuid.Must(uuid.NewV7())`) on `INSERT`, pass `time.Now().UTC()` from Go instead of `NOW()` / `INTERVAL` / `date_trunc`, and use `sqlx.In` instead of `pq.Array`.
+- **Regex matching**: `address_mapping` (`mail_db.go`) and `mailbox_block_rule` (`pipeline_db.go`) evaluate patterns with `$1 ~* pattern` on PostgreSQL and Go `regexp.Compile("(?i)" + pattern)` on SQLite. Validate user-provided patterns with `db.ValidateAddressPattern(ctx, pattern)`.
 - **Priority ordering**:
   - `address_mapping`: `ORDER BY priority DESC LIMIT 1` (higher number = higher precedence).
   - `mailbox_filter_rule`: `ORDER BY priority ASC` (lower number = evaluated first).
-- **Full-text search**: `email.search_vector` is a `GENERATED ALWAYS AS (...) STORED` `tsvector` column indexed with GIN (`idx_email_search_vector`), queried via `SearchEmails` (`web_db.go`) using keyset cursor pagination (`(receive_datetime, id)`).
+- **Full-text search**: `SearchEmails` (`web_db.go`) uses `email.search_vector @@ plainto_tsquery('english', ?)` (GIN-indexed `tsvector`) on PostgreSQL and an external-content FTS5 virtual table (`email_fts` with `porter unicode61` tokenizer, kept in sync by triggers) on SQLite, both with `(receive_datetime, id)` keyset cursor pagination.
 - **Ownership scoping**: Webmail queries that fetch or mutate user data (`GetEmailByIDForUser`, `GetAttachmentByIDForUser`, `MarkEmailRead`, `UpdateEmailStatus`, `GetDraftByIDForUser`, etc.) enforce `mailbox_user` membership directly in SQL. Preserve this pattern on all new user-facing queries.
 
 ## Running DB Integration Tests
