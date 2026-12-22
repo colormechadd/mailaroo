@@ -17,9 +17,6 @@ RUN arch="${TARGETARCH:-$(dpkg --print-architecture)}" && \
       -o /usr/local/bin/tailwindcss && \
     chmod +x /usr/local/bin/tailwindcss
 
-# Install dbmate
-RUN go install github.com/amacneil/dbmate@latest
-
 # Copy dependency files and install templ matching go.mod version
 COPY go.mod go.sum ./
 RUN go mod download && \
@@ -44,10 +41,8 @@ COPY --from=builder /etc/group /etc/group
 
 WORKDIR /app
 
-# Copy binary and migrations (static assets are embedded in the binary)
+# Copy binary (static assets, docs, and SQL migrations are embedded in the binary)
 COPY --from=builder --chown=mailaroo:mailaroo /app/mailaroo .
-COPY --from=builder --chown=mailaroo:mailaroo /go/bin/dbmate /usr/local/bin/dbmate
-COPY --from=builder --chown=mailaroo:mailaroo /app/db/migrations ./db/migrations
 
 USER mailaroo
 

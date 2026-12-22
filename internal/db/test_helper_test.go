@@ -1,8 +1,8 @@
 package db
 
 import (
+	"context"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 
@@ -39,15 +39,14 @@ func setupTestDB(t *testing.T) (*DB, func()) {
 	}
 	adminDB.Close()
 
-	cmd := exec.Command("psql", url, "-f", "db/postgres.sql")
-	cmd.Dir = "../../"
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("failed to apply schema: %v\nOutput: %s", err, out)
-	}
-
 	db, err := Connect(url)
 	if err != nil {
 		t.Fatalf("failed to connect to test database: %v", err)
+	}
+
+	if _, err := db.MigrateUp(context.Background()); err != nil {
+		db.Close()
+		t.Fatalf("failed to apply embedded migrations: %v", err)
 	}
 
 	return db, func() { db.Close() }

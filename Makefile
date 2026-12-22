@@ -1,4 +1,4 @@
-.PHONY: build run test clean migrate-up migrate-down templ
+.PHONY: build run test clean migrate-up migrate-down migrate-status templ
 
 build: generate
 	go build -o mailaroo ./cmd/mailaroo
@@ -22,11 +22,13 @@ docker-build:
 tailwind-watch:
 	tailwindcss -i ./static/css/input.css -o ./static/css/output.css --watch
 
-# Placeholder for migrations (if using a tool like golang-migrate)
 migrate-up:
 	@echo "Running migrations..."
-	dbmate up
+	go run ./cmd/mailaroo migrate up
 
 migrate-down:
-	@echo "Rolling back migrations..."
-	dbmate down
+	@echo "Rolling back migration..."
+	go run ./cmd/mailaroo migrate down
+
+migrate-status:
+	go run ./cmd/mailaroo migrate status

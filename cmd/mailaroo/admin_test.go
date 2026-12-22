@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 
@@ -64,19 +63,18 @@ func setupCLITestDB(t *testing.T) (*db.DB, func()) {
 	}
 	adminDB.Close()
 
-	// 2. Run migrations using dbmate
-	cmd := exec.Command("dbmate", "-u", testURL, "--no-dump-schema", "up")
-	cmd.Dir = "../../"
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("dbmate migration failed: %v\nOutput: %s", err, string(out))
-	}
-
 	os.Setenv("MAILAROO_DATABASE_URL", testURL)
 	os.Setenv("DATABASE_URL", testURL)
 
 	database, err := db.Connect(testURL)
 	if err != nil {
 		t.Fatalf("failed to connect to test db: %v", err)
+	}
+
+	// 2. Run embedded migrations in-process
+	if _, err := database.MigrateUp(context.Background()); err != nil {
+		database.Close()
+		t.Fatalf("in-process migration failed: %v", err)
 	}
 
 	// Re-load config

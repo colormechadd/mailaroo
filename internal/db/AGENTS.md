@@ -4,12 +4,11 @@ Applies to `internal/db/`, `db/migrations/`, and `db/postgres.sql`.
 
 ## Schema & Migration Rules
 
-1. **PostgreSQL 18 + `dbmate` + `sqlx`**:
-   - Migrations live in `db/migrations/<YYYYMMDDHHMMSS>_<name>.sql` with `-- migrate:up` and `-- migrate:down` blocks.
-   - `db/postgres.sql` is the canonical schema dump (`DBMATE_SCHEMA_FILE=db/postgres.sql`).
-2. **CRITICAL — Keep `db/postgres.sql` in sync**:
-   - `internal/db/test_helper_test.go` creates `mailaroo_test` and runs `psql <url> -f db/postgres.sql` directly (it does **not** run `dbmate`).
-   - Whenever you add or edit a migration in `db/migrations/`, you **must** also update `db/postgres.sql` (either by running `dbmate up` with `DBMATE_SCHEMA_FILE=db/postgres.sql` or updating the schema + `schema_migrations` entries cleanly).
+1. **PostgreSQL 18 + Embedded In-Process Migrations + `sqlx`**:
+   - Migrations live in `db/migrations/<YYYYMMDDHHMMSS>_<name>.sql` with `-- migrate:up` and `-- migrate:down` blocks (optional `transaction:false` supported on either directive).
+   - They are embedded into the binary via `db/migrations/embed.go` and executed by `internal/db/migrate.go` (`MigrateUp`, `MigrateDown`, `MigrationStatus`), tracking applied versions in `schema_migrations` (compatible with existing `dbmate`-migrated databases).
+2. **Test Database Setup**:
+   - `internal/db/test_helper_test.go` creates `mailaroo_test` and runs `db.MigrateUp` directly using the embedded migrations.
 3. **Naming Conventions**:
    - **Singular table names**: `user`, `mailbox`, `email`, `thread`, `contact`, `draft`, `ingestion`, `ingestion_step`, `outbound_job`, etc.
    - **Present-tense `_datetime` timestamps**: `create_datetime`, `update_datetime`, `receive_datetime`, `read_datetime`, `star_datetime`, `expires_datetime`, `delivery_datetime`, `attempt_datetime`, `next_attempt_datetime`, `purged_datetime`. Use `timestamp with time zone`.
@@ -50,7 +49,7 @@ When adding a query, add its method to the narrowest sub-interface and update an
 # Skips DB integration tests (safe without Postgres)
 go test -short ./internal/db/...
 
-# Runs full DB integration tests (requires running Postgres + psql in PATH)
+# Runs full DB integration tests (requires running Postgres)
 # WARNING: drops and recreates the `mailaroo_test` database!
 MAILAROO_TEST_DATABASE_URL="postgres://mailaroo:mailaroo_pass@localhost:5432/mailaroo_test?sslmode=disable" \
   go test -v ./internal/db/...

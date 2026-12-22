@@ -365,13 +365,14 @@ var initialConfigCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		initLogger(cfg)
-		runMigrations()
 
 		database, err := db.Connect(cfg.DatabaseURL)
 		if err != nil {
 			log.Fatalf("failed to connect to database: %v", err)
 		}
 		defer database.Close()
+
+		runMigrations(context.Background(), database)
 
 		dkimEncKey, err := cfg.DKIMEncryptionKeyBytes()
 		if err != nil {

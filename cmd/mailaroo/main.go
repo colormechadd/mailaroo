@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"strings"
 	"sync"
@@ -33,15 +32,76 @@ import (
 )
 
 var (
-	cfg            *config.Config
-	skipMigrations bool
+	cfg               *config.Config
+	skipMigrations    bool
+	migrateDownSteps  int
 )
 
 var migrateCmd = &cobra.Command{
 	Use:   "migrate",
-	Short: "Run database migrations",
+	Short: "Run database migrations (defaults to up)",
 	Run: func(cmd *cobra.Command, args []string) {
-		runMigrations()
+		runMigrateUpCLI(cmd)
+	},
+}
+
+var migrateUpCmd = &cobra.Command{
+	Use:   "up",
+	Short: "Apply all pending database migrations",
+	Run: func(cmd *cobra.Command, args []string) {
+		runMigrateUpCLI(cmd)
+	},
+}
+
+var migrateDownCmd = &cobra.Command{
+	Use:   "down",
+	Short: "Roll back database migrations",
+	Run: func(cmd *cobra.Command, args []string) {
+		database, err := db.Connect(cfg.DatabaseURL)
+		if err != nil {
+			slog.Error("failed to connect to database", "error", err)
+			os.Exit(1)
+		}
+		defer database.Close()
+
+		rolledBack, err := database.MigrateDown(context.Background(), migrateDownSteps)
+		if err != nil {
+			slog.Error("database rollback failed", "error", err)
+			os.Exit(1)
+		}
+		if len(rolledBack) == 0 {
+			cmd.Println("No migrations to roll back.")
+			return
+		}
+		for _, m := range rolledBack {
+			cmd.Printf("Rolled back %s_%s\n", m.Version, m.Name)
+		}
+	},
+}
+
+var migrateStatusCmd = &cobra.Command{
+	Use:   "status",
+	Short: "Show database migration status",
+	Run: func(cmd *cobra.Command, args []string) {
+		database, err := db.Connect(cfg.DatabaseURL)
+		if err != nil {
+			slog.Error("failed to connect to database", "error", err)
+			os.Exit(1)
+		}
+		defer database.Close()
+
+		statuses, err := database.MigrationStatus(context.Background())
+		if err != nil {
+			slog.Error("failed to check migration status", "error", err)
+			os.Exit(1)
+		}
+		for _, s := range statuses {
+			state := "pending"
+			if s.Applied {
+				state = "applied"
+			}
+			cmd.Printf("[%s] %s_%s\n", state, s.Version, s.Name)
+		}
 	},
 }
 
@@ -59,6 +119,8 @@ func init() {
 		defaultHelp(cmd, args)
 	})
 
+	migrateDownCmd.Flags().IntVar(&migrateDownSteps, "steps", 1, "Number of migrations to roll back")
+	migrateCmd.AddCommand(migrateUpCmd, migrateDownCmd, migrateStatusCmd)
 	rootCmd.AddCommand(migrateCmd)
 }
 
@@ -105,7 +167,7 @@ func runServe() {
 	defer database.Close()
 
 	if !skipMigrations {
-		runMigrations()
+		runMigrations(ctx, database)
 	}
 
 	var store storage.Storage
@@ -343,14 +405,37 @@ func initLogger(cfg *config.Config) {
 	slog.SetDefault(logger)
 }
 
-func runMigrations() {
+func runMigrations(ctx context.Context, database *db.DB) {
 	slog.Info("Running database migrations...")
-	cmd := exec.Command("dbmate", "-u", cfg.DatabaseURL, "--no-dump-schema", "up")
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
+	applied, err := database.MigrateUp(ctx)
+	if err != nil {
 		slog.Error("database migration failed", "error", err)
 		os.Exit(1)
 	}
-	slog.Info("Database migrations completed")
+	for _, m := range applied {
+		slog.Info("Applied migration", "version", m.Version, "name", m.Name)
+	}
+	slog.Info("Database migrations completed", "applied", len(applied))
+}
+
+func runMigrateUpCLI(cmd *cobra.Command) {
+	database, err := db.Connect(cfg.DatabaseURL)
+	if err != nil {
+		slog.Error("failed to connect to database", "error", err)
+		os.Exit(1)
+	}
+	defer database.Close()
+
+	applied, err := database.MigrateUp(context.Background())
+	if err != nil {
+		slog.Error("database migration failed", "error", err)
+		os.Exit(1)
+	}
+	if len(applied) == 0 {
+		cmd.Println("Database is already up to date.")
+		return
+	}
+	for _, m := range applied {
+		cmd.Printf("Applied %s_%s\n", m.Version, m.Name)
+	}
 }

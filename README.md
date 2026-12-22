@@ -31,7 +31,7 @@ MAILAROO is an all-in-one, self-hosted email platform built in Go. A single bina
 ## Tech Stack
 
 - **Backend**: Go 1.27 (`chi`, `sqlx`, `cobra`, `viper`, `log/slog`)
-- **Database**: PostgreSQL 18 with `dbmate` migrations and UUIDv7 primary keys
+- **Database**: PostgreSQL 18 with embedded in-process SQL migrations and UUIDv7 primary keys
 - **Frontend**: Templ, HTMX (with SSE), Alpine.js, Tailwind CSS v4 (standalone CLI, no Node/npm build step)
 - **Email Protocols**: `emersion/go-smtp`, `emersion/go-message`, `emersion/go-msgauth`, `emersion/go-sasl`
 - **Security**: Argon2id, TOTP (`pquerna/otp`), `gorilla/csrf`, `bluemonday`
@@ -66,7 +66,6 @@ The webmail UI is available at `http://localhost:8080`, and SMTP listens on port
 
 - Go 1.27+
 - PostgreSQL 18 (or Docker / Docker Compose)
-- [`dbmate`](https://github.com/amacneil/dbmate) (database migrations)
 - [`templ`](https://templ.guide/) (template code generation)
 - [`tailwindcss`](https://tailwindcss.com/blog/standalone-cli) (standalone Tailwind CSS v4 CLI)
 - [`air`](https://github.com/air-verse/air) (optional, for live reload)
@@ -79,7 +78,7 @@ The webmail UI is available at `http://localhost:8080`, and SMTP listens on port
    ```
 
 2. **Create `.env`**:
-   Copy `sample.env` to `.env` and set at minimum `MAILAROO_DATABASE_URL` (matching `DATABASE_URL` for `dbmate`) and `MAILAROO_WEB_CSRF_AUTH_KEY` (generated via `openssl rand -base64 32`). See [Configuration](#configuration) for all options.
+   Copy `sample.env` to `.env` and set at minimum `MAILAROO_DATABASE_URL` and `MAILAROO_WEB_CSRF_AUTH_KEY` (generated via `openssl rand -base64 32`). See [Configuration](#configuration) for all options.
    ```bash
    cp sample.env .env
    ```
@@ -91,7 +90,7 @@ The webmail UI is available at `http://localhost:8080`, and SMTP listens on port
    ```
 
 4. **Run migrations & start the server**:
-   MAILAROO runs `dbmate up` automatically on startup unless `--skip-migrations` is passed. You can also run migrations explicitly with `make migrate-up`.
+   MAILAROO runs embedded database migrations automatically on startup unless `--skip-migrations` is passed. You can also run migrations explicitly with `make migrate-up`, `make migrate-down`, or `make migrate-status`.
    ```bash
    # Live-reload dev server
    air
@@ -129,8 +128,11 @@ Running `./mailaroo` with no subcommand starts the full server (SMTP, webmail, a
 # Start without running migrations
 ./mailaroo --skip-migrations
 
-# Run database migrations only
+# Run database migrations only (up, down, status)
 ./mailaroo migrate
+./mailaroo migrate up
+./mailaroo migrate down
+./mailaroo migrate status
 ```
 
 ### Administrative CLI
@@ -182,10 +184,10 @@ MAILAROO can be configured using environment variables (prefixed with `MAILAROO_
 
 | Environment Variable | CLI Flag | Default | Description |
 | --- | --- | --- | --- |
-| `MAILAROO_DATABASE_URL` | `--database-url` | *(required)* | PostgreSQL connection URL (e.g. `postgres://user:pass@localhost:5432/mailaroo?sslmode=disable`). Note: `dbmate` uses `DATABASE_URL` when invoked directly. |
+| `MAILAROO_DATABASE_URL` | `--database-url` | *(required)* | PostgreSQL connection URL (e.g. `postgres://user:pass@localhost:5432/mailaroo?sslmode=disable`). |
 | `MAILAROO_LOG_LEVEL` | `--log-level` | `info` | Log verbosity: `debug`, `info`, `warn`, or `error`. |
 | `MAILAROO_LOG_FORMAT` | `--log-format` | `text` | Log output format: `text` or `json`. |
-| *(CLI only)* | `--skip-migrations` | `false` | Skip running `dbmate` database migrations automatically on startup. |
+| *(CLI only)* | `--skip-migrations` | `false` | Skip running embedded database migrations automatically on startup. |
 
 ### Web Server
 

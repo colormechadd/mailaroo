@@ -27,17 +27,18 @@ air
 # 6. Inject .eml or .mbox files into a local SMTP server for manual testing
 go run ./cmd/inject --host localhost --port 2525 path/to/email.eml
 
-# 7. Database migrations (dbmate)
-make migrate-up        # dbmate up (also updates db/postgres.sql when DBMATE_SCHEMA_FILE=db/postgres.sql)
-make migrate-down      # dbmate down
+# 7. Database migrations (embedded in-process migrator)
+make migrate-up        # go run ./cmd/mailaroo migrate up
+make migrate-down      # go run ./cmd/mailaroo migrate down
+make migrate-status    # go run ./cmd/mailaroo migrate status
 ```
 
 ### Critical Gotchas (Read Before Making Changes)
 
 1. **Generated files are gitignored and required to compile**: `templates/*_templ.go` and `static/css/output.css` are in `.gitignore`, and `static/embed.go` embeds `css/output.css` at compile time. Always run `make generate` after changing `.templ` files or `static/css/input.css`, or if `go test` / `go build` complains about missing `output.css` or undefined template functions.
 2. **No Node/npm build step**: Frontend libraries (`htmx`, `htmx-ext-sse`, `alpine`, `trix`, `codemirror`) are vendored in `static/vendor/`. Tailwind CSS v4 runs via the standalone `tailwindcss` binary configured in `static/css/input.css`.
-3. **Keep `db/postgres.sql` in sync with `db/migrations/`**: `internal/db/test_helper_test.go` loads `db/postgres.sql` directly via `psql` when running DB tests. Any new migration in `db/migrations/` **must** also be reflected in `db/postgres.sql`.
-4. **DB integration tests recreate `mailaroo_test`**: `go test ./...` (without `-short`) requires Postgres + `psql` and `DATABASE_URL` or `MAILAROO_TEST_DATABASE_URL`, and drops/recreates the `mailaroo_test` database on each test. Use `go test -short ./...` for fast unit verification.
+3. **Embedded in-process migrations**: `db/migrations/*.sql` files are embedded into the binary via `db/migrations/embed.go` (`//go:embed *.sql`) and executed by `internal/db/migrate.go` (`MigrateUp` / `MigrateDown` / `MigrationStatus`). Both startup and DB integration tests apply these embedded migrations directly—no external `dbmate` or `psql` binary is required.
+4. **DB integration tests recreate `mailaroo_test`**: `go test ./...` (without `-short`) requires Postgres and `DATABASE_URL` or `MAILAROO_TEST_DATABASE_URL`, and drops/recreates the `mailaroo_test` database on each test. Use `go test -short ./...` for fast unit verification.
 5. **Required runtime env vars**: `MAILAROO_DATABASE_URL` and `MAILAROO_WEB_CSRF_AUTH_KEY` (base64-encoded 32-byte key; `web.Server.Routes()` panics if missing/invalid). DKIM signing and `admin dkim` commands require `MAILAROO_DKIM_ENCRYPTION_KEY` (base64-encoded 32-byte AES-256 key).
 6. **Table quoting in SQL**: The users table is named `"user"` (singular, PostgreSQL reserved word) and the email references column is `"references"`. Always double-quote them in SQL.
 7. **Priority direction differs by table**: `address_mapping` uses `ORDER BY priority DESC LIMIT 1` (higher number wins); `mailbox_filter_rule` uses `ORDER BY priority ASC` (lower number runs first).
@@ -72,7 +73,7 @@ When working deeply in these subsystems, read the local `AGENTS.md` first:
 | `internal/web/` | Chi router, auth/TOTP/CSRF/security/HTMX middleware, SSE `Hub`, webmail & admin handlers, attachment validation, SSRF-safe image proxy. |
 | `pkg/auth/` | Argon2id password hashing (`password.go`) and TOTP + bcrypt backup codes (`totp.go`). |
 | `pkg/models/` | Shared domain structs, enums (`EmailDirection`, `EmailStatus`, `Category`), and filter constants. |
-| `db/migrations/` | `dbmate` SQL migrations (`-- migrate:up` / `-- migrate:down`). |
+| `db/migrations/` | Embedded SQL migrations (`-- migrate:up` / `-- migrate:down`), exposed via `db/migrations/embed.go`. |
 | `db/postgres.sql` | Canonical PostgreSQL schema dump (loaded directly by DB tests). |
 | `templates/` | Templ UI components (`*.templ`) and view helpers (`helpers.go`, including `buildEmailIframeDoc`). |
 | `static/` | Embedded assets (`embed.go` + `AssetURL` cache busting), Tailwind CSS v4 input (`css/input.css`), client JS (`js/app.js`), vendored JS/CSS (`vendor/`). |
@@ -81,7 +82,7 @@ When working deeply in these subsystems, read the local `AGENTS.md` first:
 
 ### Startup & Background Services (`cmd/mailaroo/main.go`)
 
-Running `./mailaroo` with no subcommand loads config, connects to Postgres, runs `dbmate up` (unless `--skip-migrations`), initializes storage, derives the image proxy key from the CSRF key, wires all services, and runs:
+Running `./mailaroo` with no subcommand loads config, connects to Postgres, runs embedded migrations (`database.MigrateUp`, unless `--skip-migrations`), initializes storage, derives the image proxy key from the CSRF key, wires all services, and runs:
 
 1. **SMTP servers** on `MAILAROO_SMTP_PORTS` (ports `465`/`4650` use implicit TLS).
 2. **Outbound queue** polling `outbound_job` every 10 seconds.
@@ -135,11 +136,10 @@ When adding a new configuration option, update **all** of these places:
 ## Common Task Checklists
 
 ### Adding a Database Table or Column
-1. Create `db/migrations/<YYYYMMDDHHMMSS>_<description>.sql` with `-- migrate:up` and `-- migrate:down` following naming conventions.
-2. Update `db/postgres.sql` to match the migrated schema (run `make migrate-up` against local Postgres or update carefully so `setupTestDB` loads cleanly).
-3. Update structs in `pkg/models/`.
-4. Add methods to the narrowest interface in `internal/db/` and implement on `*db.DB`.
-5. Update any test mocks implementing that interface (e.g., `internal/pipeline/mocks_test.go`, `internal/web/*_test.go`).
+1. Create `db/migrations/<YYYYMMDDHHMMSS>_<description>.sql` with `-- migrate:up` and `-- migrate:down` following naming conventions (automatically embedded via `db/migrations/embed.go`).
+2. Update structs in `pkg/models/`.
+3. Add methods to the narrowest interface in `internal/db/` and implement on `*db.DB`.
+4. Update any test mocks implementing that interface (e.g., `internal/pipeline/mocks_test.go`, `internal/web/*_test.go`).
 
 ### Adding a Web Feature or Page
 1. Add/update route in `internal/web/server.go` inside the appropriate middleware group (`AuthMiddleware`, `validateUserAccessToEmailID`, `AdminMiddleware`).
