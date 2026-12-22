@@ -2,6 +2,8 @@ package templates
 
 import (
 	"fmt"
+	"strconv"
+
 	"github.com/colormechadd/mailaroo/pkg/models"
 )
 
@@ -76,8 +78,8 @@ templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, i
 			}
 		}
 	}}
-	<div class="flex-1 flex flex-col h-full bg-white overflow-hidden animate-in slide-in-from-bottom-4 duration-300"
-		 x-data={ fmt.Sprintf("{ sending: false, attachments: [], isHTML: %v, showCc: %v, showBcc: %v, focusField: %q, handleFiles(files) { Array.from(files).forEach(file => { if (!this.attachments.find(a => a.name === file.name && a.size === file.size)) { this.attachments.push(file); } }); this.syncFiles(); }, removeFile(index) { this.attachments.splice(index, 1); this.syncFiles(); }, syncFiles() { const dt = new DataTransfer(); this.attachments.forEach(file => dt.items.add(file)); this.$refs.fileInput.files = dt.files; } }", startIsHTML, cc != "", bcc != "", focusField) }
+	<div class="flex-1 flex flex-col h-full bg-white overflow-hidden"
+		 x-data={ fmt.Sprintf("{ sending: false, draftTimer: null, attachments: [], isHTML: %v, showCc: %v, showBcc: %v, focusField: %q, scheduleDraftSave() { if (this.sending) return; clearTimeout(this.draftTimer); this.draftTimer = setTimeout(() => { if (this.sending) return; const form = document.getElementById('compose-form'); if (!form) return; htmx.ajax('POST', '/draft', { source: form, target: '#draft-status', swap: 'innerHTML' }); }, 2000); }, cancelDraftSave() { clearTimeout(this.draftTimer); this.draftTimer = null; }, handleFiles(files) { Array.from(files).forEach(file => { if (!this.attachments.find(a => a.name === file.name && a.size === file.size)) { this.attachments.push(file); } }); this.syncFiles(); }, removeFile(index) { this.attachments.splice(index, 1); this.syncFiles(); }, syncFiles() { const dt = new DataTransfer(); this.attachments.forEach(file => dt.items.add(file)); this.$refs.fileInput.files = dt.files; } }", startIsHTML, cc != "", bcc != "", focusField) }
 		 x-init="$nextTick(() => { if (focusField === 'to') { document.getElementById('to')?.focus(); } else if (focusField === 'subject') { document.getElementById('subject')?.focus(); } else if (!isHTML) { document.getElementById('body')?.focus(); } })">
 		<header class="h-16 border-b border-purple-100 flex items-center justify-between px-8 bg-white/80 backdrop-blur-sm sticky top-0 z-10">
 			<div class="flex items-center space-x-4">
@@ -101,7 +103,7 @@ templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, i
 					</button>
 				</div>
 			</div>
-			<button class="text-gray-400 hover:text-gray-600 transition-colors cursor-pointer p-2 hover:bg-gray-100 rounded-full" @click="history.back()" title="Cancel">
+			<button type="button" class="text-gray-400 hover:text-gray-600 transition-colors cursor-pointer p-2 hover:bg-gray-100 rounded-full" @click="cancelDraftSave(); if (window.history.length > 1) { history.back(); } else { window.location.href = '/'; }" title="Cancel">
 				<svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
 					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
 				</svg>
@@ -110,21 +112,17 @@ templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, i
 
 		<div class="flex-1 overflow-y-auto p-8">
 			<div class="max-w-4xl mx-auto">
-				<!-- Auto-save draft trigger: fires on any change to the form after 2s inactivity -->
-				<div
-					hx-post="/draft"
-					hx-trigger="change from:#compose-form delay:2s"
-					hx-include="#compose-form"
-					hx-target="#draft-status"
-					hx-swap="innerHTML"
-				></div>
-
 				<form
 					id="compose-form"
 					hx-post="/send"
 					hx-target="#main-content"
 					hx-encoding="multipart/form-data"
-					@submit="sending = true"
+					@input="scheduleDraftSave()"
+					@change="scheduleDraftSave()"
+					@trix-change="scheduleDraftSave()"
+					@submit="cancelDraftSave(); sending = true"
+					@htmx:after-request.camel="if (!$event.detail.successful) sending = false"
+					@htmx:send-error.camel="sending = false"
 					class="space-y-6"
 				>
 					<div class="grid grid-cols-1 gap-6">
@@ -209,8 +207,13 @@ templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, i
 							
 							<!-- Rich Text Editor (Trix) -->
 							<div x-show="isHTML" class="border border-purple-100 focus-within:border-purple-500 transition-all rounded-xl bg-white overflow-hidden shadow-sm">
-								<input id="body_html" type="hidden" name="body_html"/>
-								<trix-editor input="body_html" class="trix-content outline-none font-sans text-gray-800 leading-relaxed" data-forward-html={ bodyHTML } x-init="$el.addEventListener('trix-initialize', () => { const h = $el.dataset.forwardHtml; if (h) $el.editor.loadHTML(h); if (focusField === 'body') $el.focus(); })"></trix-editor>
+								<input id="body_html" type="hidden" name="body_html" value={ bodyHTML }/>
+								<trix-editor
+									input="body_html"
+									class="trix-content outline-none font-sans text-gray-800 leading-relaxed"
+									data-initial-html={ bodyHTML }
+									data-autofocus-body={ strconv.FormatBool(focusField == "body") }
+								></trix-editor>
 							</div>
 
 							<!-- Plain Text Fallback -->
@@ -253,7 +256,7 @@ templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, i
 								<template x-if="attachments.length > 0">
 									<div class="flex flex-wrap gap-2">
 										<template x-for="(file, index) in attachments" :key="file.name + file.lastModified">
-											<div class="flex items-center bg-purple-50 text-purple-700 px-3 py-1.5 rounded-lg border border-purple-100 text-sm font-medium animate-in zoom-in-95 duration-200 group">
+											<div class="flex items-center bg-purple-50 text-purple-700 px-3 py-1.5 rounded-lg border border-purple-100 text-sm font-medium group">
 												<svg class="w-4 h-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
 													<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
 												</svg>
@@ -296,7 +299,10 @@ templ Compose(addresses []models.SendingAddress, fromID, to, cc, bcc, subject, i
 								<button
 									type="button"
 									hx-delete={ "/draft/" + draftID }
+									hx-target="#main-content"
+									hx-swap="innerHTML"
 									hx-confirm="Discard this draft?"
+									@click="cancelDraftSave()"
 									class="text-xs text-red-400 hover:text-red-600 transition-colors cursor-pointer"
 									x-show="!sending"
 								>Discard draft</button>

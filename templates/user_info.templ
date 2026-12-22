@@ -2,26 +2,40 @@ package templates
 
 import (
 	"github.com/colormechadd/mailaroo/pkg/models"
+	"github.com/google/uuid"
 )
 
 templ UserInfo(user *models.User, mailboxes []models.Mailbox, sendingAddresses []models.SendingAddress, sessions []models.WebmailSession) {
+	{{
+		closeURL := "/"
+		if id := getInboxID(mailboxes); id != uuid.Nil {
+			closeURL = "/mailbox/" + id.String() + "?filter=mail"
+		}
+	}}
 	<div class="flex-1 flex flex-col min-h-0 bg-gray-50">
 		<!-- Header -->
 		<div class="bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between">
 			<div class="flex items-center">
 				<div class="h-10 w-10 rounded-full bg-teal-500 flex items-center justify-center text-white font-bold text-lg uppercase shadow-sm">
-					{ user.Username[:1] }
+					{ userInitials(user.Username) }
 				</div>
 				<div class="ml-4">
 					<h1 class="text-xl font-bold text-gray-900">{ user.Username }</h1>
 					<p class="text-sm text-gray-500">User Settings</p>
 				</div>
 			</div>
-			<button class="text-gray-400 hover:text-gray-600 transition-colors cursor-pointer p-2 hover:bg-gray-100 rounded-full" @click="htmx.ajax('GET', '/mailbox/' + currentMailboxID + '?filter=' + filter, {target: '#main-content', swap: 'innerHTML', pushUrl: '/mailbox/' + currentMailboxID + '?filter=' + filter})" title="Close">
+			<a
+				href={ templ.URL(closeURL) }
+				hx-get={ closeURL }
+				hx-target="#main-content"
+				hx-push-url="true"
+				class="text-gray-400 hover:text-gray-600 transition-colors cursor-pointer p-2 hover:bg-gray-100 rounded-full"
+				title="Close"
+			>
 				<svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
 					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
 				</svg>
-			</button>
+			</a>
 		</div>
 
 		<!-- Content -->
@@ -300,10 +314,11 @@ templ SessionsList(sessions []models.WebmailSession) {
 						<form
 							hx-post={ "/user/sessions/" + s.ID.String() + "/cancel" }
 							hx-target="#sessions-section"
-							hx-swap="innerHTML"
+							hx-swap="outerHTML"
+							hx-confirm="Cancel this session?"
 							class="ml-4"
 						>
-							<button type="submit" class="text-xs font-medium text-red-500 hover:text-red-700 transition-colors cursor-pointer" onclick="return confirm('Cancel this session?')">Cancel</button>
+							<button type="submit" class="text-xs font-medium text-red-500 hover:text-red-700 transition-colors cursor-pointer">Cancel</button>
 						</form>
 					</div>
 				}

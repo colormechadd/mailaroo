@@ -36,7 +36,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.render(w, r, user, mailboxes, uuid.Nil, "all", nil, templates.MailboxContent(uuid.Nil, "all", nil, "", false, nil, nil, ""), "MAILAROO")
+	s.render(w, r, user, mailboxes, uuid.Nil, "all", templates.MailboxContent(uuid.Nil, "all", nil, "", false, nil, nil, ""), "MAILAROO")
 }
 
 func (s *Server) handleMailboxView(w http.ResponseWriter, r *http.Request) {
@@ -78,8 +78,6 @@ func (s *Server) handleMailboxView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	counts := s.getCounts(r.Context(), mailboxID, user.ID)
-
 	if filter == "drafts" {
 		drafts, err := s.DB.GetDraftsByMailboxID(r.Context(), mailboxID, user.ID)
 		if err != nil {
@@ -87,7 +85,7 @@ func (s *Server) handleMailboxView(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Internal error", http.StatusInternalServerError)
 			return
 		}
-		s.render(w, r, user, mailboxes, mailboxID, filter, counts, templates.DraftsContent(mailboxID, drafts), "Drafts")
+		s.render(w, r, user, mailboxes, mailboxID, filter, templates.DraftsContent(mailboxID, drafts), "Drafts")
 		return
 	}
 
@@ -106,7 +104,7 @@ func (s *Server) handleMailboxView(w http.ResponseWriter, r *http.Request) {
 		contacts = buildContactsMap(cs)
 	}
 	categoryCounts, _ := s.DB.CountEmailsByCategory(r.Context(), mailboxID, user.ID, filter)
-	s.render(w, r, user, mailboxes, mailboxID, filter, counts, templates.MailboxContent(mailboxID, filter, emails, "", hasMore, contacts, categoryCounts, category), filterTitle(filter))
+	s.render(w, r, user, mailboxes, mailboxID, filter, templates.MailboxContent(mailboxID, filter, emails, "", hasMore, contacts, categoryCounts, category), filterTitle(filter))
 }
 
 func (s *Server) handleMailboxSearch(w http.ResponseWriter, r *http.Request) {
@@ -150,13 +148,12 @@ func (s *Server) handleMailboxSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	counts := s.getCounts(r.Context(), mailboxID, user.ID)
 	hasMore := len(emails) == pageSize
 	var contacts map[string]*models.Contact
 	if cs, err := s.DB.ListContacts(r.Context(), mailboxID); err == nil {
 		contacts = buildContactsMap(cs)
 	}
-	s.render(w, r, user, mailboxes, mailboxID, "search", counts, templates.SearchContent(mailboxID, query, emails, hasMore, contacts), "Search: "+query)
+	s.render(w, r, user, mailboxes, mailboxID, "search", templates.SearchContent(mailboxID, query, emails, hasMore, contacts), "Search: "+query)
 }
 
 func (s *Server) handleMailboxMore(w http.ResponseWriter, r *http.Request) {

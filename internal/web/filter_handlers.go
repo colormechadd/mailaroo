@@ -55,8 +55,7 @@ func (s *Server) handleFilterRulesList(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	counts := s.getCounts(r.Context(), mailboxID, user.ID)
-	s.render(w, r, user, mailboxes, mailboxID, "filters", counts, templates.MailboxConfig(mailboxID, mbName, mbUsers, sendingAddresses, rules, blockRules, csrf.Token(r)), "Configure Mailbox")
+	s.render(w, r, user, mailboxes, mailboxID, "filters", templates.MailboxConfig(mailboxID, mbName, mbUsers, sendingAddresses, rules, blockRules, csrf.Token(r)), "Configure Mailbox")
 }
 
 func (s *Server) handleFilterRuleNew(w http.ResponseWriter, r *http.Request) {
@@ -67,8 +66,7 @@ func (s *Server) handleFilterRuleNew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	counts := s.getCounts(r.Context(), mailboxID, user.ID)
-	s.render(w, r, user, mailboxes, mailboxID, "filters", counts, templates.FilterRuleForm(mailboxID, nil, csrf.Token(r)), "New Filter")
+	s.render(w, r, user, mailboxes, mailboxID, "filters", templates.FilterRuleForm(mailboxID, nil, csrf.Token(r)), "New Filter")
 }
 
 func (s *Server) handleFilterRuleCreate(w http.ResponseWriter, r *http.Request) {
@@ -90,7 +88,8 @@ func (s *Server) handleFilterRuleCreate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	http.Redirect(w, r, "/mailbox/"+mailboxID.String()+"/filters", http.StatusSeeOther)
+	w.Header().Set("HX-Trigger", `{"showToast":"Filter rule created"}`)
+	htmxNavigate(w, r, "/mailbox/"+mailboxID.String()+"/filters")
 }
 
 func (s *Server) handleFilterRuleEdit(w http.ResponseWriter, r *http.Request) {
@@ -113,8 +112,7 @@ func (s *Server) handleFilterRuleEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	counts := s.getCounts(r.Context(), mailboxID, user.ID)
-	s.render(w, r, user, mailboxes, mailboxID, "filters", counts, templates.FilterRuleForm(mailboxID, rule, csrf.Token(r)), "Edit Filter")
+	s.render(w, r, user, mailboxes, mailboxID, "filters", templates.FilterRuleForm(mailboxID, rule, csrf.Token(r)), "Edit Filter")
 }
 
 func (s *Server) handleFilterRuleUpdate(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +142,8 @@ func (s *Server) handleFilterRuleUpdate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	http.Redirect(w, r, "/mailbox/"+mailboxID.String()+"/filters", http.StatusSeeOther)
+	w.Header().Set("HX-Trigger", `{"showToast":"Filter rule updated"}`)
+	htmxNavigate(w, r, "/mailbox/"+mailboxID.String()+"/filters")
 }
 
 func (s *Server) handleFilterRuleDelete(w http.ResponseWriter, r *http.Request) {
@@ -168,8 +167,8 @@ func (s *Server) handleFilterRuleDelete(w http.ResponseWriter, r *http.Request) 
 	}
 	_ = user
 
-	w.Header().Set("HX-Redirect", "/mailbox/"+mailboxID.String()+"/filters")
-	w.WriteHeader(http.StatusOK)
+	w.Header().Set("HX-Trigger", `{"showToast":"Filter rule deleted"}`)
+	htmxNavigate(w, r, "/mailbox/"+mailboxID.String()+"/filters")
 }
 
 func (s *Server) handleFilterRuleReorder(w http.ResponseWriter, r *http.Request) {

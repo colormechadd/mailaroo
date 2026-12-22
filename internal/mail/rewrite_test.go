@@ -126,3 +126,17 @@ func TestStripTrackingPixels_ReturnsNoneWhenClean(t *testing.T) {
 		t.Errorf("expected no pixels, got: %v", pixels)
 	}
 }
+
+func TestRewriteLinksForDisplay(t *testing.T) {
+	input := `<p><a href="https://example.com">External</a> <a href="#top">Anchor</a> <a href="mailto:a@b.com">Mail</a></p>`
+	got := rewriteLinksForDisplay(input)
+	if !strings.Contains(got, `href="https://example.com" target="_blank" rel="noopener noreferrer"`) {
+		t.Errorf("expected external link to get target=_blank and rel=noopener noreferrer, got: %s", got)
+	}
+	if !strings.Contains(got, `href="mailto:a@b.com" target="_blank" rel="noopener noreferrer"`) {
+		t.Errorf("expected mailto link to get target=_blank and rel=noopener noreferrer, got: %s", got)
+	}
+	if strings.Contains(got, `href="#top" target="_blank"`) {
+		t.Errorf("anchor link should not get target=_blank, got: %s", got)
+	}
+}

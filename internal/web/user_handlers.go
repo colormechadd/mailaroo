@@ -77,11 +77,8 @@ func (s *Server) handleUserInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	currentMailboxID := uuid.Nil
-	if len(mailboxes) > 0 {
-		currentMailboxID = mailboxes[0].ID
-	}
-	s.render(w, r, user, mailboxes, currentMailboxID, "all", nil, templates.UserInfo(user, mailboxes, sendingAddresses, sessions), "Account")
+	currentMailboxID := defaultMailboxID(mailboxes)
+	s.render(w, r, user, mailboxes, currentMailboxID, "account", templates.UserInfo(user, mailboxes, sendingAddresses, sessions), "Account")
 }
 
 func (s *Server) handleCancelSession(w http.ResponseWriter, r *http.Request) {

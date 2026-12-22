@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/colormechadd/mailaroo/pkg/models"
@@ -41,6 +42,20 @@ func htmxCSRFMiddleware(next http.Handler) http.Handler {
 			w.Header().Set("X-CSRF-Token", token)
 		}
 
+		next.ServeHTTP(w, r)
+	})
+}
+
+// htmxCacheHeaders prevents browsers and proxies from caching partial HTMX
+// fragments under the same URL as full HTML documents (which causes unstyled
+// pages on back/forward or reload).
+func htmxCacheHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if !strings.HasPrefix(p, "/static/") && p != "/proxy/image" && !strings.HasPrefix(p, "/attachment/") {
+			w.Header().Add("Vary", "HX-Request")
+			w.Header().Set("Cache-Control", "private, no-store")
+		}
 		next.ServeHTTP(w, r)
 	})
 }

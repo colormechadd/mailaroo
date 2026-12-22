@@ -3,15 +3,33 @@ package templates
 import (
 	"encoding/base64"
 	"fmt"
-	"github.com/colormechadd/mailaroo/pkg/models"
-	"github.com/google/uuid"
-	"golang.org/x/text/language"
-	"golang.org/x/text/message"
 	"net/url"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/colormechadd/mailaroo/pkg/models"
+	"github.com/colormechadd/mailaroo/static"
+	"github.com/google/uuid"
+	"golang.org/x/text/language"
+	"golang.org/x/text/message"
 )
+
+type MailboxCounts struct {
+	Unread int
+	Drafts int
+}
+
+func userInitials(username string) string {
+	runes := []rune(strings.TrimSpace(username))
+	if len(runes) == 0 {
+		return "?"
+	}
+	if len(runes) == 1 {
+		return strings.ToUpper(string(runes))
+	}
+	return strings.ToUpper(string(runes[:2]))
+}
 
 func encodeCursor(t time.Time, id uuid.UUID) string {
 	raw := t.UTC().Format(time.RFC3339Nano) + "|" + id.String()
@@ -103,12 +121,17 @@ func getInitials(addr string) string {
 	}
 	parts := strings.Fields(display)
 	if len(parts) > 1 {
-		return strings.ToUpper(parts[0][:1] + parts[1][:1])
+		r0 := []rune(parts[0])
+		r1 := []rune(parts[1])
+		if len(r0) > 0 && len(r1) > 0 {
+			return strings.ToUpper(string(r0[0]) + string(r1[0]))
+		}
 	}
-	if len(display) > 1 {
-		return strings.ToUpper(display[:1])
+	runes := []rune(display)
+	if len(runes) > 0 {
+		return strings.ToUpper(string(runes[0]))
 	}
-	return strings.ToUpper(display)
+	return "?"
 }
 
 func getAvatarColor(name string) string {
@@ -206,24 +229,27 @@ func mailboxFilterTitle(filter string) string {
 		return "Trash"
 	case "quarantined":
 		return "Quarantined"
+	case "search":
+		return "Search"
 	default:
 		return "Mail"
 	}
 }
 
 templ SidebarFilterLink(mailboxID uuid.UUID, filterName string, label string, icon templ.Component, count int, isActive bool, isBadgePurple bool) {
-	{{ activeExpr := fmt.Sprintf("currentMailboxID === '%s' && filter === '%s'", mailboxID.String(), filterName) }}
 	<a
 		href={ templ.URL("/mailbox/" + mailboxID.String() + "?filter=" + filterName) }
 		hx-get={ "/mailbox/" + mailboxID.String() + "?filter=" + filterName }
 		hx-target="#main-content"
 		hx-push-url="true"
-		x-on:click={ "filter = '" + filterName + "'; currentMailboxID = '" + mailboxID.String() + "'" }
-		class="flex items-center justify-between px-4 py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer group"
-		:class={ fmt.Sprintf("(%s) ? 'bg-purple-100 text-purple-900' : 'text-gray-500 hover:text-purple-600 hover:bg-purple-50/50'", activeExpr) }
+		class={ "flex items-center justify-between px-4 py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer group",
+			templ.KV("bg-purple-100 text-purple-900", isActive),
+			templ.KV("text-gray-500 hover:text-purple-600 hover:bg-purple-50/50", !isActive) }
 	>
 		<div class="flex items-center gap-3">
-			<div class="h-5 w-5" :class={ fmt.Sprintf("(%s) ? 'text-purple-600' : 'text-gray-400 group-hover:text-purple-500'", activeExpr) }>
+			<div class={ "h-5 w-5",
+				templ.KV("text-purple-600", isActive),
+				templ.KV("text-gray-400 group-hover:text-purple-500", !isActive) }>
 				@icon
 			</div>
 			<span>{ label }</span>
@@ -248,30 +274,118 @@ templ UnreadCountBadge(count int) {
 	}
 }
 
-templ Dashboard(user *models.User, mailboxes []models.Mailbox, currentMailboxID uuid.UUID, filter string, counts map[string]int, content templ.Component, csrfToken string, title string) {
-	{{ draftCount := counts["drafts"] }}
+templ DashboardSidebarNav(mailboxes []models.Mailbox, currentMailboxID uuid.UUID, filter string, mailboxCounts map[uuid.UUID]MailboxCounts, oob bool) {
+	<nav
+		id="sidebar-nav"
+		if oob {
+			hx-swap-oob="outerHTML"
+		}
+		class="h-full px-4 space-y-4 overflow-y-auto scrollbar-hide pb-4"
+	>
+		for _, mb := range sortMailboxes(mailboxes) {
+			{{
+				isCurrent := mb.ID == currentMailboxID
+				mbCounts := mailboxCounts[mb.ID]
+			}}
+			<div class="space-y-1">
+				<div class="flex items-center justify-between px-4 py-2">
+					<a
+						href={ templ.URL("/mailbox/" + mb.ID.String() + "?filter=mail") }
+						hx-get={ "/mailbox/" + mb.ID.String() + "?filter=mail" }
+						hx-target="#main-content"
+						hx-push-url="true"
+						class={ "flex items-center gap-2 text-xs font-bold uppercase tracking-widest transition-colors cursor-pointer group min-w-0",
+							templ.KV("text-purple-700", isCurrent),
+							templ.KV("text-gray-400 hover:text-gray-600", !isCurrent) }
+					>
+						<svg class="h-4 w-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+						</svg>
+						<span class="truncate">{ mb.Name }</span>
+						if !isCurrent && mbCounts.Unread > 0 {
+							<span id={ "badge-" + mb.ID.String() + "-mail" }>
+								@UnreadCountBadge(mbCounts.Unread)
+							</span>
+						}
+					</a>
+					<a
+						href={ templ.URL("/mailbox/" + mb.ID.String() + "/filters") }
+						hx-get={ "/mailbox/" + mb.ID.String() + "/filters" }
+						hx-target="#main-content"
+						hx-push-url="true"
+						class={ "p-1 rounded-md transition-colors flex-shrink-0",
+							templ.KV("text-purple-600 bg-purple-50", isCurrent && filter == "filters"),
+							templ.KV("text-gray-300 hover:text-gray-500 hover:bg-gray-50", !(isCurrent && filter == "filters")) }
+						title="Configure mailbox"
+					>
+						@IconGear()
+					</a>
+				</div>
+
+				if isCurrent {
+					<div class="pl-4 space-y-1">
+						@SidebarFilterLink(mb.ID, "mail", "Mail", IconUnread(), mbCounts.Unread, filter == "mail", true)
+						@SidebarFilterLink(mb.ID, "starred", "Starred", IconStarred(), 0, filter == "starred", true)
+						<div class="my-1 mx-2 border-t border-gray-100"></div>
+						@SidebarFilterLink(mb.ID, "sent", "Sent", IconSent(), 0, filter == "sent", true)
+						@SidebarFilterLink(mb.ID, "drafts", "Drafts", IconDrafts(), mbCounts.Drafts, filter == "drafts", true)
+						<div class="my-1 mx-2 border-t border-gray-100"></div>
+						@SidebarFilterLink(mb.ID, "deleted", "Trash", IconTrash(), 0, filter == "deleted", true)
+						@SidebarFilterLink(mb.ID, "quarantined", "Quarantined", IconQuarantined(), 0, filter == "quarantined", true)
+					</div>
+				}
+			</div>
+		}
+	</nav>
+}
+
+templ DashboardContactsLink(currentMailboxID uuid.UUID, filter string, oob bool) {
+	<div
+		id="sidebar-contacts"
+		if oob {
+			hx-swap-oob="outerHTML"
+		}
+		class="px-4 py-2 border-t border-purple-100"
+	>
+		if currentMailboxID != uuid.Nil {
+			{{ contactsURL := "/mailbox/" + currentMailboxID.String() + "/contacts" }}
+			<a
+				href={ templ.URL(contactsURL) }
+				hx-get={ contactsURL }
+				hx-target="#main-content"
+				hx-push-url="true"
+				class={ "flex items-center gap-3 px-4 py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer group",
+					templ.KV("bg-purple-100 text-purple-900", filter == "contacts"),
+					templ.KV("text-gray-500 hover:text-purple-600 hover:bg-purple-50/50", filter != "contacts") }
+			>
+				<div class={ "h-5 w-5",
+					templ.KV("text-purple-600", filter == "contacts"),
+					templ.KV("text-gray-400 group-hover:text-purple-500", filter != "contacts") }>
+					@IconContacts()
+				</div>
+				Contacts
+			</a>
+		}
+	</div>
+}
+
+templ Dashboard(user *models.User, mailboxes []models.Mailbox, currentMailboxID uuid.UUID, filter string, mailboxCounts map[uuid.UUID]MailboxCounts, content templ.Component, csrfToken string, title string) {
 	@Layout(title, csrfToken) {
 		<div class="flex h-screen w-full overflow-hidden"
 			 id="dashboard-root"
 			 hx-ext="sse"
 			 sse-connect="/events"
-			 x-data={ "{ currentMailboxID: '" + currentMailboxID.String() + "', filter: '" + filter + "' }" }
-			 @nav-update.window="if ($event.detail.mailboxID !== undefined) currentMailboxID = $event.detail.mailboxID; filter = $event.detail.filter"
 		>
-			<!-- Update unread count badge on new mail regardless of current view -->
-			<div hx-trigger="sse:new-mail" hx-get={ "/mailbox/" + currentMailboxID.String() + "/unread-count" } hx-target={ "#badge-" + currentMailboxID.String() + "-mail" } hx-swap="innerHTML" class="hidden"></div>
-			<!-- Update unread count badge after bulk actions -->
-			<div hx-trigger="updateUnreadCount from:body" hx-get={ "/mailbox/" + currentMailboxID.String() + "/unread-count" } hx-target={ "#badge-" + currentMailboxID.String() + "-mail" } hx-swap="innerHTML" class="hidden"></div>
-
 			<!-- Sidebar -->
 			<aside class="w-64 flex-shrink-0 bg-white border-r border-purple-100 flex flex-col">
 				<div class="p-6">
 					<div class="flex items-center gap-3 mb-8">
-						<img class="h-10 w-auto" src="/static/img/mailaroo.png" alt="MAILAROO Logo"/>
+						<img class="h-10 w-auto" src={ static.AssetURL("/static/img/mailaroo.png") } alt="MAILAROO Logo"/>
 						<span class="text-xl font-extrabold text-gray-900 tracking-tight">MAILAROO</span>
 					</div>
 
-					<button
+					<a
+						href="/compose"
 						hx-get="/compose"
 						hx-target="#main-content"
 						hx-push-url="true"
@@ -281,73 +395,10 @@ templ Dashboard(user *models.User, mailboxes []models.Mailbox, currentMailboxID 
 							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4" />
 						</svg>
 						Compose
-					</button>
+					</a>
 				</div>
-				<div
-					class="relative flex-1 overflow-hidden"
-					x-data="{ showTop: false, showBottom: false }"
-					x-init="
-						const el = $el.querySelector('nav');
-						const update = () => {
-							showTop = el.scrollTop > 8;
-							showBottom = el.scrollTop + el.clientHeight < el.scrollHeight - 8;
-						};
-						el.addEventListener('scroll', update);
-						new ResizeObserver(update).observe(el);
-						update();
-					"
-				>
-					<div class="pointer-events-none absolute top-0 inset-x-0 h-16 bg-gradient-to-b from-white via-white/80 to-transparent z-10 transition-opacity duration-200" :class="showTop ? 'opacity-100' : 'opacity-0'"></div>
-					<div class="pointer-events-none absolute bottom-0 inset-x-0 h-16 bg-gradient-to-t from-white via-white/80 to-transparent z-10 transition-opacity duration-200" :class="showBottom ? 'opacity-100' : 'opacity-0'"></div>
-				<nav class="h-full px-4 space-y-4 overflow-y-auto scrollbar-hide pb-4">
-					<!-- Mailboxes Section -->
-					for _, mb := range sortMailboxes(mailboxes) {
-						<div class="space-y-1">
-							<div class="flex items-center justify-between px-4 py-2">
-								<button
-									hx-get={ "/mailbox/" + mb.ID.String() + "?filter=mail" }
-									hx-target="#main-content"
-									hx-push-url="true"
-									x-on:click={ "currentMailboxID = '" + mb.ID.String() + "'; filter = 'mail'" }
-									class="flex items-center gap-2 text-xs font-bold uppercase tracking-widest transition-colors cursor-pointer group min-w-0"
-									:class={ fmt.Sprintf("currentMailboxID === '%s' ? 'text-purple-700' : 'text-gray-400 hover:text-gray-600'", mb.ID.String()) }
-								>
-									<svg class="h-4 w-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-										<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
-									</svg>
-									<span class="truncate">{ mb.Name }</span>
-								</button>
-								<a
-									href={ templ.URL("/mailbox/" + mb.ID.String() + "/filters") }
-									hx-get={ "/mailbox/" + mb.ID.String() + "/filters" }
-									hx-target="#main-content"
-									hx-push-url="true"
-									x-on:click={ "filter = 'filters'; currentMailboxID = '" + mb.ID.String() + "'" }
-									class="p-1 rounded-md transition-colors flex-shrink-0"
-									:class={ fmt.Sprintf("currentMailboxID === '%s' && filter === 'filters' ? 'text-purple-600 bg-purple-50' : 'text-gray-300 hover:text-gray-500 hover:bg-gray-50'", mb.ID.String()) }
-									title="Configure mailbox"
-								>
-									@IconGear()
-								</a>
-							</div>
-
-							<div class="pl-4 space-y-1" x-show={ "currentMailboxID === '" + mb.ID.String() + "'" } x-cloak>
-								@SidebarFilterLink(mb.ID, "mail", "Mail", IconUnread(), counts["unread"], currentMailboxID == mb.ID && filter == "mail", true)
-								@SidebarFilterLink(mb.ID, "starred", "Starred", IconStarred(), 0, currentMailboxID == mb.ID && filter == "starred", true)
-								<div class="my-1 mx-2 border-t border-gray-100"></div>
-								@SidebarFilterLink(mb.ID, "sent", "Sent", IconSent(), 0, currentMailboxID == mb.ID && filter == "sent", true)
-								if mb.ID == currentMailboxID {
-									@SidebarFilterLink(mb.ID, "drafts", "Drafts", IconDrafts(), draftCount, filter == "drafts", true)
-								} else {
-									@SidebarFilterLink(mb.ID, "drafts", "Drafts", IconDrafts(), 0, false, true)
-								}
-								<div class="my-1 mx-2 border-t border-gray-100"></div>
-								@SidebarFilterLink(mb.ID, "deleted", "Trash", IconTrash(), 0, currentMailboxID == mb.ID && filter == "deleted", true)
-								@SidebarFilterLink(mb.ID, "quarantined", "Quarantined", IconQuarantined(), 0, currentMailboxID == mb.ID && filter == "quarantined", true)
-							</div>
-						</div>
-					}
-				</nav>
+				<div class="relative flex-1 overflow-hidden">
+					@DashboardSidebarNav(mailboxes, currentMailboxID, filter, mailboxCounts, false)
 				</div>
 				<!-- Admin -->
 				if user.IsAdmin {
@@ -364,21 +415,10 @@ templ Dashboard(user *models.User, mailboxes []models.Mailbox, currentMailboxID 
 					</div>
 				}
 				<!-- Contacts -->
-				<div class="px-4 py-2 border-t border-purple-100">
-					<a
-						href="#"
-						@click.prevent="const url = '/mailbox/' + currentMailboxID + '/contacts'; htmx.ajax('GET', url, {target: '#main-content', swap: 'innerHTML', pushUrl: url}); filter = 'contacts'"
-						class="flex items-center gap-3 px-4 py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer group"
-						:class="filter === 'contacts' ? 'bg-purple-100 text-purple-900' : 'text-gray-500 hover:text-purple-600 hover:bg-purple-50/50'"
-					>
-						<div class="h-5 w-5" :class="filter === 'contacts' ? 'text-purple-600' : 'text-gray-400 group-hover:text-purple-500'">
-							@IconContacts()
-						</div>
-						Contacts
-					</a>
-				</div>
+				@DashboardContactsLink(currentMailboxID, filter, false)
 				<div class="p-4 border-t border-purple-100 bg-gray-50/50">
-					<div
+					<a
+						href="/user-info"
 						class="flex items-center px-4 cursor-pointer hover:bg-purple-50 rounded-xl py-3 transition-colors group"
 						hx-get="/user-info"
 						hx-target="#main-content"
@@ -386,22 +426,23 @@ templ Dashboard(user *models.User, mailboxes []models.Mailbox, currentMailboxID 
 					>
 						<div class="flex-shrink-0">
 							<div class="h-10 w-10 rounded-full bg-purple-600 flex items-center justify-center text-white font-bold text-sm shadow-sm group-hover:scale-105 transition-transform">
-								{ strings.ToUpper(user.Username[:2]) }
+								{ userInitials(user.Username) }
 							</div>
 						</div>
 						<div class="ml-3 overflow-hidden">
 							<p class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Logged in as</p>
 							<p class="text-sm font-bold text-gray-900 truncate">{ user.Username }</p>
 						</div>
-					</div>
-					<a href="/logout" class="mt-2">
+					</a>
+					<form method="POST" action="/logout" class="mt-2">
+						<input type="hidden" name="gorilla.csrf.Token" value={ csrfToken }/>
 						<button type="submit" class="w-full text-left px-4 py-2 text-xs font-bold text-red-500 hover:bg-red-50 rounded-lg transition-colors cursor-pointer flex items-center gap-2">
 							<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
 								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
 							</svg>
 							Sign out
 						</button>
-					</a>
+					</form>
 				</div>
 			</aside>
 
@@ -425,6 +466,7 @@ templ EmailListRows(emails []models.Email, filter string, loadMoreURL string, ha
 		>
 			<div class="flex items-center gap-4 flex-shrink-0" onclick="event.stopPropagation()">
 				<input type="checkbox"
+					data-email-select
 					class="h-4 w-4 rounded border-gray-300 text-purple-600 focus:ring-purple-500 cursor-pointer"
 					:checked="isSelected($el.closest('[data-email-id]').dataset.emailId)"
 					@change="toggle($el.closest('[data-email-id]').dataset.emailId, $event.target.checked)"
@@ -453,6 +495,7 @@ templ EmailListRows(emails []models.Email, filter string, loadMoreURL string, ha
 					<p class="text-sm truncate">
 						if rowContact != nil {
 							<a
+								href={ templ.URL("/mailbox/" + email.MailboxID.String() + "/contacts?id=" + rowContact.ID.String()) }
 								hx-get={ "/mailbox/" + email.MailboxID.String() + "/contacts?id=" + rowContact.ID.String() }
 								hx-target="#main-content"
 								hx-push-url="true"
@@ -510,191 +553,235 @@ templ EmailListRows(emails []models.Email, filter string, loadMoreURL string, ha
 }
 
 templ MailboxContent(mailboxID uuid.UUID, filter string, emails []models.Email, searchQuery string, hasMore bool, contacts map[string]*models.Contact, categoryCounts map[string]int, currentCategory string) {
-	<!-- Refresh this list when new mail arrives; removed when navigating away so it won't hijack other views -->
-	<div hx-trigger="sse:new-mail" hx-get={ "/mailbox/" + mailboxID.String() + "?filter=" + filter } hx-target="#main-content" class="hidden"></div>
-	<!-- Header -->
-	<header class="h-16 border-b border-gray-100 flex items-center justify-between px-6 bg-white sticky top-0 z-10">
-		<div class="flex items-center gap-3">
-			<h2 class="text-xl font-bold text-gray-900 uppercase tracking-tight">
-				{ mailboxFilterTitle(filter) }
-			</h2>
+	{{
+		refreshURL := "/mailbox/" + mailboxID.String() + "?filter=" + filter
+		if currentCategory != "" {
+			refreshURL += "&category=" + url.QueryEscape(currentCategory)
+		}
+		if searchQuery != "" {
+			refreshURL = "/mailbox/" + mailboxID.String() + "/search?q=" + url.QueryEscape(searchQuery)
+		}
+		bulkURL := "/mailbox/" + mailboxID.String() + "/bulk?filter=" + filter
+		if currentCategory != "" {
+			bulkURL += "&category=" + url.QueryEscape(currentCategory)
+		}
+	}}
+	<div
+		id="mailbox-view"
+		data-mailbox-id={ mailboxID.String() }
+		data-filter={ filter }
+		data-category={ currentCategory }
+		class="flex-1 flex flex-col overflow-hidden"
+		x-data={ fmt.Sprintf("{ newMailAvailable: false, bulkURL: %q }", bulkURL) }
+		@mailaroo:new-mail-available.window="if ($event.detail && $event.detail.mailboxID === $el.dataset.mailboxId) newMailAvailable = true"
+	>
+		<!-- Header -->
+		<header class="h-16 border-b border-gray-100 flex items-center justify-between px-6 bg-white sticky top-0 z-10 flex-shrink-0">
+			<div class="flex items-center gap-3">
+				<h2 class="text-xl font-bold text-gray-900 uppercase tracking-tight">
+					{ mailboxFilterTitle(filter) }
+				</h2>
+				<button
+					type="button"
+					hx-get={ refreshURL }
+					hx-target="#main-content"
+					@click="newMailAvailable = false"
+					class="refresh-btn text-gray-300 hover:text-purple-600 transition-colors cursor-pointer p-1 rounded hover:bg-purple-50"
+					title="Refresh"
+				>
+					<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+					</svg>
+				</button>
+			</div>
+
+			<div class="flex-1 max-w-2xl px-8">
+				<form
+					hx-get={ "/mailbox/" + mailboxID.String() + "/search" }
+					hx-target="#main-content"
+					hx-push-url="true"
+					class="relative group"
+				>
+					<span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 group-focus-within:text-purple-500 transition-colors">
+						<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+						</svg>
+					</span>
+					<input
+						type="search"
+						name="q"
+						value={ searchQuery }
+						placeholder="Search your inbox..."
+						class="w-full bg-gray-100 border-none rounded-xl py-2.5 pl-10 pr-4 text-sm focus:ring-2 focus:ring-purple-200 focus:bg-white transition-all outline-none"
+					/>
+				</form>
+			</div>
+		</header>
+
+		<!-- Non-intrusive banner shown when new mail arrives while user is busy -->
+		<div
+			x-show="newMailAvailable"
+			x-cloak
+			class="bg-purple-50 border-b border-purple-100 px-6 py-2 flex items-center justify-between text-xs font-semibold text-purple-800 flex-shrink-0"
+		>
+			<span>New mail arrived</span>
 			<button
 				type="button"
-				hx-get={ "/mailbox/" + mailboxID.String() + "?filter=" + filter }
+				hx-get={ refreshURL }
 				hx-target="#main-content"
-				class="refresh-btn text-gray-300 hover:text-purple-600 transition-colors cursor-pointer p-1 rounded hover:bg-purple-50"
-				title="Refresh"
-				onclick="htmx.trigger('body', 'updateUnreadCount')"
+				@click="newMailAvailable = false"
+				class="px-2.5 py-1 bg-purple-600 hover:bg-purple-700 text-white rounded-md transition-colors cursor-pointer"
 			>
-				<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-				</svg>
+				Refresh
 			</button>
 		</div>
 
-		<div class="flex-1 max-w-2xl px-8">
-			<form
-				hx-get={ "/mailbox/" + mailboxID.String() + "/search" }
-				hx-target="#main-content"
-				hx-push-url="true"
-				class="relative group"
-			>
-				<span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 group-focus-within:text-purple-500 transition-colors">
-					<svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-					</svg>
-				</span>
-				<input
-					type="search"
-					name="q"
-					value={ searchQuery }
-					placeholder="Search your inbox..."
-					class="w-full bg-gray-100 border-none rounded-xl py-2.5 pl-10 pr-4 text-sm focus:ring-2 focus:ring-purple-200 focus:bg-white transition-all outline-none"
-				/>
-			</form>
-		</div>
-
-	</header>
-
-	<!-- Sub-header + Email List + Bulk Bar -->
-	<div
-		class="flex-1 flex flex-col overflow-hidden relative"
-		x-data="{
-			selected: new Set(),
-			get allIDs() { return Array.from(document.querySelectorAll('[data-email-id]')).map(el => el.dataset.emailId); },
-			get allSelected() { return this.allIDs.length > 0 && this.allIDs.every(id => this.selected.has(id)); },
-			toggleAll(checked) { if (checked) { this.allIDs.forEach(id => this.selected.add(id)); } else { this.selected.clear(); } this.selected = new Set(this.selected); },
-			toggle(id, checked) { if (checked) { this.selected.add(id); } else { this.selected.delete(id); } this.selected = new Set(this.selected); },
-			isSelected(id) { return this.selected.has(id); }
-		}"
-		x-init="if (window._savedSelection) { const cur = new Set(Array.from(document.querySelectorAll('[data-email-id]'), el => el.dataset.emailId)); selected = new Set([...window._savedSelection].filter(id => cur.has(id))); window._savedSelection = null; }"
-	>
-	<div class="h-12 border-b border-gray-50 flex items-center justify-between px-6 bg-white flex-shrink-0">
-		<div class="flex items-center gap-4">
-			<input type="checkbox"
-				class="h-4 w-4 rounded border-gray-300 text-purple-600 focus:ring-purple-500 cursor-pointer"
-				:checked="allSelected"
-				@change="toggleAll($event.target.checked)"
-			/>
-			<span class="text-sm font-medium text-gray-500">Select All</span>
-		</div>
-		<div class="flex items-center gap-1.5">
-			{{
-				sortedCats := make([]string, 0, len(categoryCounts))
-				for cat := range categoryCounts {
-					sortedCats = append(sortedCats, cat)
-				}
-				sort.Strings(sortedCats)
-			}}
-			for _, cat := range sortedCats {
-				{{ count := categoryCounts[cat] }}
-				if count > 0 {
+		<!-- Sub-header + Email List + Bulk Bar -->
+		<div
+			id="email-list-container"
+			class="flex-1 flex flex-col overflow-hidden relative"
+			x-data="{
+				selected: new Set(),
+				get allIDs() { return Array.from(document.querySelectorAll('[data-email-id]')).map(el => el.dataset.emailId); },
+				get allSelected() { return this.allIDs.length > 0 && this.allIDs.every(id => this.selected.has(id)); },
+				toggleAll(checked) { if (checked) { this.allIDs.forEach(id => this.selected.add(id)); } else { this.selected.clear(); } this.selected = new Set(this.selected); },
+				toggle(id, checked) { if (checked) { this.selected.add(id); } else { this.selected.delete(id); } this.selected = new Set(this.selected); },
+				isSelected(id) { return this.selected.has(id); }
+			}"
+			x-init="if (window._savedSelection) { const cur = new Set(Array.from(document.querySelectorAll('[data-email-id]'), el => el.dataset.emailId)); selected = new Set([...window._savedSelection].filter(id => cur.has(id))); window._savedSelection = null; }"
+		>
+			<div class="h-12 border-b border-gray-50 flex items-center justify-between px-6 bg-white flex-shrink-0">
+				<div class="flex items-center gap-4">
+					<input type="checkbox"
+						class="h-4 w-4 rounded border-gray-300 text-purple-600 focus:ring-purple-500 cursor-pointer"
+						:checked="allSelected"
+						@change="toggleAll($event.target.checked)"
+					/>
+					<span class="text-sm font-medium text-gray-500">Select All</span>
+				</div>
+				<div class="flex items-center gap-1.5">
 					{{
-						href := "/mailbox/" + mailboxID.String() + "?filter=" + filter
-						if currentCategory == cat {
-							href = href
+						sortedCats := make([]string, 0, len(categoryCounts))
+						for cat := range categoryCounts {
+							sortedCats = append(sortedCats, cat)
+						}
+						sort.Strings(sortedCats)
+					}}
+					for _, cat := range sortedCats {
+						{{ count := categoryCounts[cat] }}
+						if count > 0 {
+							{{
+								href := "/mailbox/" + mailboxID.String() + "?filter=" + filter
+								if currentCategory != cat {
+									href = href + "&category=" + url.QueryEscape(cat)
+								}
+							}}
+							<a
+								href={ templ.URL(href) }
+								hx-get={ href }
+								hx-target="#main-content"
+								hx-push-url="true"
+								class={ "inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold transition-all cursor-pointer",
+									templ.KV("ring-2 bg-purple-50", currentCategory == cat),
+									categoryRingColor(cat),
+									categoryColor(cat) }
+							>
+								{ categoryLabel(cat) }
+								<span class="text-[10px] opacity-70">{ formatCount(count) }</span>
+							</a>
+						}
+					}
+				</div>
+			</div>
+
+			<!-- Email List -->
+			<div
+				id="email-list-scroller"
+				class="flex-1 overflow-y-auto"
+				x-data={ fmt.Sprintf(`{ scrollKey: 'mailbox-scroll-%s-%s' }`, mailboxID.String(), filter) }
+				x-init="$nextTick(() => { const p = sessionStorage.getItem(scrollKey); if (p) $el.scrollTop = parseInt(p, 10); })"
+				@scroll.passive="sessionStorage.setItem(scrollKey, $el.scrollTop)"
+			>
+				if len(emails) > 0 {
+					{{
+						last := emails[len(emails)-1]
+						cursor := encodeCursor(last.ReceiveDatetime, last.ID)
+						var loadMoreURL string
+						if searchQuery != "" {
+							loadMoreURL = "/mailbox/" + mailboxID.String() + "/search/more?q=" + url.QueryEscape(searchQuery) + "&cursor=" + cursor
 						} else {
-							href = href + "&category=" + cat
+							loadMoreURL = "/mailbox/" + mailboxID.String() + "/more?filter=" + filter + "&cursor=" + cursor
+							if currentCategory != "" {
+								loadMoreURL += "&category=" + url.QueryEscape(currentCategory)
+							}
 						}
 					}}
-					<a
-						href={ templ.URL(href) }
-						hx-get={ templ.URL(href) }
-						hx-target="#main-content"
-						hx-push-url="true"
-						class={ "inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold transition-all cursor-pointer",
-							templ.KV("ring-2 bg-purple-50", currentCategory == cat),
-							categoryRingColor(cat),
-							categoryColor(cat) }
-					>
-						{ categoryLabel(cat) }
-						<span class="text-[10px] opacity-70">{ formatCount(count) }</span>
-					</a>
-				}
-			}
-		</div>
-	</div>
-
-	<!-- Email List -->
-	<div
-		class="flex-1 overflow-y-auto"
-		x-data={ fmt.Sprintf(`{ scrollKey: 'mailbox-scroll-%s-%s' }`, mailboxID.String(), filter) }
-		x-init="$nextTick(() => { const p = sessionStorage.getItem(scrollKey); if (p) $el.scrollTop = parseInt(p, 10); })"
-		@scroll.passive="sessionStorage.setItem(scrollKey, $el.scrollTop)"
-	>
-		if len(emails) > 0 {
-			{{
-				last := emails[len(emails)-1]
-				cursor := encodeCursor(last.ReceiveDatetime, last.ID)
-				var loadMoreURL string
-				if searchQuery != "" {
-					loadMoreURL = "/mailbox/" + mailboxID.String() + "/search/more?q=" + url.QueryEscape(searchQuery) + "&cursor=" + cursor
+					<ul class="divide-y divide-gray-200" role="list">
+						@EmailListRows(emails, filter, loadMoreURL, hasMore, contacts)
+					</ul>
+				} else if mailboxID != uuid.Nil {
+					<div class="flex flex-col items-center justify-center h-full text-gray-300 space-y-4">
+						<div class="h-20 w-20 bg-gray-50 rounded-full flex items-center justify-center">
+							<svg class="h-10 w-10 opacity-20" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
+							</svg>
+						</div>
+						<p class="font-bold text-sm tracking-wide uppercase">Your inbox is empty</p>
+					</div>
 				} else {
-					loadMoreURL = "/mailbox/" + mailboxID.String() + "/more?filter=" + filter + "&cursor=" + cursor
+					<div class="flex flex-col items-center justify-center h-full text-gray-400 space-y-4">
+						<p class="font-medium underline decoration-purple-200 underline-offset-8">Select a mailbox from the left to view emails</p>
+					</div>
 				}
-			}}
-			<ul class="divide-y divide-gray-200" role="list">
-				@EmailListRows(emails, filter, loadMoreURL, hasMore, contacts)
-			</ul>
-		} else if mailboxID != uuid.Nil {
-			<div class="flex flex-col items-center justify-center h-full text-gray-300 space-y-4">
-				<div class="h-20 w-20 bg-gray-50 rounded-full flex items-center justify-center">
-					<svg class="h-10 w-10 opacity-20" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
-					</svg>
-				</div>
-				<p class="font-bold text-sm tracking-wide uppercase">Your inbox is empty</p>
 			</div>
-		} else {
-			<div class="flex flex-col items-center justify-center h-full text-gray-400 space-y-4">
-				<p class="font-medium underline decoration-purple-200 underline-offset-8">Select a mailbox from the left to view emails</p>
-			</div>
-		}
-	</div>
 
-	<!-- Floating Bulk Actions Bar -->
-	<div
-		x-show="selected.size > 0"
-		x-cloak
-		x-transition:enter="transition ease-out duration-200"
-		x-transition:enter-start="opacity-0 translate-y-4"
-		x-transition:enter-end="opacity-100 translate-y-0"
-		x-transition:leave="transition ease-in duration-150"
-		x-transition:leave-start="opacity-100 translate-y-0"
-		x-transition:leave-end="opacity-0 translate-y-4"
-		class="absolute bottom-6 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-gray-900 text-white rounded-2xl shadow-2xl px-4 py-3"
-	>
-		<span class="text-sm font-semibold text-gray-300 pr-2 border-r border-gray-700" x-text="selected.size + ' selected'"></span>
-		<button
-			@click="window._savedSelection = new Set(selected); htmx.ajax('POST', '/mailbox/' + currentMailboxID + '/bulk?filter=' + filter, {target: '#main-content', swap: 'innerHTML', values: {ids: Array.from(selected).join(','), action: 'mark-read'}})"
-			class="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg hover:bg-gray-700 transition-colors cursor-pointer">
-			<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-				<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 19v-8.93a2 2 0 01.89-1.664l7-4.666a2 2 0 012.22 0l7 4.666A2 2 0 0121 10.07V19M3 19a2 2 0 002 2h14a2 2 0 002-2M3 19l6.75-4.5M21 19l-6.75-4.5M3 10l6.75 4.5M21 10l-6.75 4.5m0 0l-1.14.76a2 2 0 01-2.22 0l-1.14-.76" />
-			</svg>
-			Mark Read
-		</button>
-		<button
-			@click="window._savedSelection = new Set(selected); htmx.ajax('POST', '/mailbox/' + currentMailboxID + '/bulk?filter=' + filter, {target: '#main-content', swap: 'innerHTML', values: {ids: Array.from(selected).join(','), action: 'mark-unread'}})"
-			class="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg hover:bg-gray-700 transition-colors cursor-pointer">
-			<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-				<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-			</svg>
-			Mark Unread
-		</button>
-		<button
-			@click="window._savedSelection = new Set(selected); htmx.ajax('POST', '/mailbox/' + currentMailboxID + '/bulk?filter=' + filter, {target: '#main-content', swap: 'innerHTML', values: {ids: Array.from(selected).join(','), action: 'delete'}})"
-			class="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg hover:bg-red-600 transition-colors cursor-pointer text-red-400 hover:text-white">
-			<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-				<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-			</svg>
-			Delete
-		</button>
-		<button @click="selected.clear(); selected = new Set()" class="ml-1 p-1.5 rounded-lg hover:bg-gray-700 transition-colors cursor-pointer text-gray-400 hover:text-white">
-			<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-				<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-			</svg>
-		</button>
-	</div>
+			<!-- Floating Bulk Actions Bar -->
+			<div
+				x-show="selected.size > 0"
+				x-cloak
+				x-transition:enter="transition ease-out duration-200"
+				x-transition:enter-start="opacity-0 translate-y-4"
+				x-transition:enter-end="opacity-100 translate-y-0"
+				x-transition:leave="transition ease-in duration-150"
+				x-transition:leave-start="opacity-100 translate-y-0"
+				x-transition:leave-end="opacity-0 translate-y-4"
+				class="absolute bottom-6 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-gray-900 text-white rounded-2xl shadow-2xl px-4 py-3"
+			>
+				<span class="text-sm font-semibold text-gray-300 pr-2 border-r border-gray-700" x-text="selected.size + ' selected'"></span>
+				<button
+					type="button"
+					@click="window._savedSelection = new Set(selected); htmx.ajax('POST', bulkURL, {target: '#main-content', swap: 'innerHTML', values: {ids: Array.from(selected).join(','), action: 'mark-read'}})"
+					class="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg hover:bg-gray-700 transition-colors cursor-pointer">
+					<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 19v-8.93a2 2 0 01.89-1.664l7-4.666a2 2 0 012.22 0l7 4.666A2 2 0 0121 10.07V19M3 19a2 2 0 002 2h14a2 2 0 002-2M3 19l6.75-4.5M21 19l-6.75-4.5M3 10l6.75 4.5M21 10l-6.75 4.5m0 0l-1.14.76a2 2 0 01-2.22 0l-1.14-.76" />
+					</svg>
+					Mark Read
+				</button>
+				<button
+					type="button"
+					@click="window._savedSelection = new Set(selected); htmx.ajax('POST', bulkURL, {target: '#main-content', swap: 'innerHTML', values: {ids: Array.from(selected).join(','), action: 'mark-unread'}})"
+					class="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg hover:bg-gray-700 transition-colors cursor-pointer">
+					<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+					</svg>
+					Mark Unread
+				</button>
+				<button
+					type="button"
+					@click="window._savedSelection = new Set(selected); htmx.ajax('POST', bulkURL, {target: '#main-content', swap: 'innerHTML', values: {ids: Array.from(selected).join(','), action: 'delete'}})"
+					class="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg hover:bg-red-600 transition-colors cursor-pointer text-red-400 hover:text-white">
+					<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+					</svg>
+					Delete
+				</button>
+				<button type="button" @click="selected.clear(); selected = new Set()" class="ml-1 p-1.5 rounded-lg hover:bg-gray-700 transition-colors cursor-pointer text-gray-400 hover:text-white">
+					<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+					</svg>
+				</button>
+			</div>
+		</div>
 	</div>
 }
 

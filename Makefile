@@ -20,7 +20,7 @@ docker-build:
 	docker build -t mailaroo .
 
 tailwind-watch:
-	tailwindcss -c ./tailwind.config.js -i ./static/css/input.css -o ./static/css/output.css --watch
+	tailwindcss -i ./static/css/input.css -o ./static/css/output.css --watch
 
 # Placeholder for migrations (if using a tool like golang-migrate)
 migrate-up:

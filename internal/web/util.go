@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"html"
 	"net/http"
@@ -44,10 +45,30 @@ func buildEmailFilterFromQuery(query string) db.EmailFilter {
 	return f
 }
 
-func (s *Server) render(w http.ResponseWriter, r *http.Request, user *models.User, mailboxes []models.Mailbox, currentMailboxID uuid.UUID, filter string, counts map[string]int, content templ.Component, title string) {
+func defaultMailboxID(mailboxes []models.Mailbox) uuid.UUID {
+	for _, mb := range mailboxes {
+		if strings.EqualFold(mb.Name, "inbox") {
+			return mb.ID
+		}
+	}
+	if len(mailboxes) > 0 {
+		return mailboxes[0].ID
+	}
+	return uuid.Nil
+}
+
+func (s *Server) render(w http.ResponseWriter, r *http.Request, user *models.User, mailboxes []models.Mailbox, currentMailboxID uuid.UUID, filter string, content templ.Component, title string) {
+	if currentMailboxID == uuid.Nil && len(mailboxes) > 0 {
+		currentMailboxID = defaultMailboxID(mailboxes)
+	}
+	counts := s.getAllMailboxCounts(r.Context(), mailboxes, user.ID)
 	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-History-Restore-Request") != "true" {
 		content.Render(r.Context(), w)
-		fmt.Fprintf(w, "<title>%s - MAILAROO</title>", html.EscapeString(title))
+		templates.DashboardSidebarNav(mailboxes, currentMailboxID, filter, counts, true).Render(r.Context(), w)
+		templates.DashboardContactsLink(currentMailboxID, filter, true).Render(r.Context(), w)
+		if title != "" {
+			fmt.Fprintf(w, "<title>%s - MAILAROO</title>", html.EscapeString(title))
+		}
 		return
 	}
 	templates.Dashboard(user, mailboxes, currentMailboxID, filter, counts, content, csrf.Token(r), title).Render(r.Context(), w)
@@ -56,10 +77,30 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, user *models.Use
 func (s *Server) renderAdmin(w http.ResponseWriter, r *http.Request, user *models.User, activeSection string, content templ.Component, title string) {
 	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-History-Restore-Request") != "true" {
 		content.Render(r.Context(), w)
-		fmt.Fprintf(w, "<title>%s - MAILAROO Admin</title>", html.EscapeString(title))
+		templates.AdminSidebarNav(activeSection, true).Render(r.Context(), w)
+		if title != "" {
+			fmt.Fprintf(w, "<title>%s - MAILAROO Admin</title>", html.EscapeString(title))
+		}
 		return
 	}
-	templates.AdminDashboard(user, content, csrf.Token(r), title).Render(r.Context(), w)
+	templates.AdminDashboard(user, activeSection, content, csrf.Token(r), title).Render(r.Context(), w)
+}
+
+// htmxNavigate performs an HTMX in-app navigation into #main-content (updating
+// the browser URL without a full reload or dropping SSE) when called from an
+// HTMX request, and falls back to an HTTP 303 redirect otherwise.
+func htmxNavigate(w http.ResponseWriter, r *http.Request, dest string) {
+	if r.Header.Get("HX-Request") == "true" {
+		loc, _ := json.Marshal(map[string]string{
+			"path":   dest,
+			"target": "#main-content",
+			"swap":   "innerHTML",
+		})
+		w.Header().Set("HX-Location", string(loc))
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	http.Redirect(w, r, dest, http.StatusSeeOther)
 }
 
 // safeRedirect returns to if it is a valid relative path (starts with / but not //),
@@ -96,15 +137,19 @@ func truncateTitle(s string, max int) string {
 	return string(runes[:max]) + "…"
 }
 
-func (s *Server) getCounts(ctx context.Context, mailboxID, userID uuid.UUID) map[string]int {
-	counts := make(map[string]int)
-	if mailboxID == uuid.Nil {
+func (s *Server) getAllMailboxCounts(ctx context.Context, mailboxes []models.Mailbox, userID uuid.UUID) map[uuid.UUID]templates.MailboxCounts {
+	counts := make(map[uuid.UUID]templates.MailboxCounts, len(mailboxes))
+	if s.DB == nil {
 		return counts
 	}
-	unread, _ := s.DB.CountEmailsByMailboxID(ctx, mailboxID, "unread")
-	counts["unread"] = unread
-	drafts, _ := s.DB.CountDraftsByMailboxID(ctx, mailboxID, userID)
-	counts["drafts"] = drafts
+	for _, mb := range mailboxes {
+		unread, _ := s.DB.CountEmailsByMailboxID(ctx, mb.ID, "unread")
+		drafts, _ := s.DB.CountDraftsByMailboxID(ctx, mb.ID, userID)
+		counts[mb.ID] = templates.MailboxCounts{
+			Unread: unread,
+			Drafts: drafts,
+		}
+	}
 	return counts
 }
 

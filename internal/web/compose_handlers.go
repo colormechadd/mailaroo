@@ -171,8 +171,7 @@ func (s *Server) handleCompose(w http.ResponseWriter, r *http.Request) {
 	}
 
 	mailboxes, _ := s.DB.GetMailboxesByUserID(r.Context(), user.ID)
-	counts := s.getCounts(r.Context(), uuid.Nil, user.ID)
-	s.render(w, r, user, mailboxes, uuid.Nil, "all", counts, templates.Compose(addresses, fromID, to, cc, bcc, subject, inReplyTo, references, draftID, title, body, bodyHTML), "Compose")
+	s.render(w, r, user, mailboxes, defaultMailboxID(mailboxes), "compose", templates.Compose(addresses, fromID, to, cc, bcc, subject, inReplyTo, references, draftID, title, body, bodyHTML), "Compose")
 }
 
 func (s *Server) handleEmailSend(w http.ResponseWriter, r *http.Request) {
@@ -312,8 +311,8 @@ func (s *Server) handleEmailSend(w http.ResponseWriter, r *http.Request) {
 		}
 		sentURL := "/mailbox/" + sa.MailboxID.String() + "?filter=sent"
 		w.Header().Set("HX-Push-Url", sentURL)
-		counts := s.getCounts(r.Context(), sa.MailboxID, user.ID)
-		s.render(w, r, user, mailboxes, sa.MailboxID, "sent", counts, templates.MailboxContent(sa.MailboxID, "sent", emails, "", hasMore, contacts, nil, ""), "Sent")
+		w.Header().Set("HX-Trigger", `{"showToast":"Message sent"}`)
+		s.render(w, r, user, mailboxes, sa.MailboxID, "sent", templates.MailboxContent(sa.MailboxID, "sent", emails, "", hasMore, contacts, nil, ""), "Sent")
 		return
 	}
 	http.Redirect(w, r, "/mailbox/"+sa.MailboxID.String()+"?filter=sent", http.StatusSeeOther)
@@ -418,11 +417,8 @@ func (s *Server) handleDraftDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if r.Header.Get("HX-Request") == "true" {
-		w.Header().Set("HX-Redirect", "/mailbox/"+draft.MailboxID.String()+"?filter=drafts")
-		return
-	}
-	http.Redirect(w, r, "/mailbox/"+draft.MailboxID.String()+"?filter=drafts", http.StatusSeeOther)
+	w.Header().Set("HX-Trigger", `{"showToast":"Draft discarded"}`)
+	htmxNavigate(w, r, "/mailbox/"+draft.MailboxID.String()+"?filter=drafts")
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {

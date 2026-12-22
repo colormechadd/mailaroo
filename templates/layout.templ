@@ -1,5 +1,7 @@
 package templates
 
+import "github.com/colormechadd/mailaroo/static"
+
 templ Layout(title string, csrfToken string) {
 	<!DOCTYPE html>
 	<html lang="en" class="h-full">
@@ -8,127 +10,68 @@ templ Layout(title string, csrfToken string) {
 			<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 			<title>{ title } - MAILAROO</title>
 			<meta name="csrf-token" content={ csrfToken }/>
-			<link rel="icon" type="image/png" href="/static/img/favicon.png"/>
-			<link rel="stylesheet" href="/static/css/output.css"/>
-			<script src="https://unpkg.com/htmx.org@2.0.4"></script>
-			<script src="https://unpkg.com/htmx-ext-sse@2.2.2/sse.js"></script>
-			<script defer src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js"></script>
-			<link rel="stylesheet" type="text/css" href="https://unpkg.com/trix@2.0.8/dist/trix.css"/>
-  			<script type="text/javascript" src="https://unpkg.com/trix@2.0.8/dist/trix.umd.min.js"></script>
-			<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/codemirror.min.css"/>
-  			<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/codemirror.min.js"></script>
-  			<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/mode/css/css.min.js"></script>
-			<style>
-				[x-cloak] { display: none !important; }
-				.refresh-btn.htmx-request svg { animation: spin 0.8s linear infinite; }
-				@keyframes spin { to { transform: rotate(360deg); } }
-				trix-toolbar [data-trix-button-group="file-tools"] { display: none !important; }
-				trix-editor {
-					min-height: 300px !important;
-					border: none !important;
-					padding: 1.5rem !important;
-					outline: none !important;
-				}
-				trix-toolbar {
-					border-bottom: 1px solid #f3e8ff !important;
-					padding-top: 0.5rem !important;
-					padding-bottom: 0.5rem !important;
-				}
-			</style>
-			<script>
-				function formatLocalTimes() {
-					document.querySelectorAll('[data-local-time]').forEach(el => {
-						const date = new Date(el.getAttribute('data-local-time'));
-						const format = el.getAttribute('data-format') || 'short';
-
-						let options = {
-							hour: 'numeric',
-							minute: '2-digit',
-							hour12: true
-						};
-
-						if (format === 'full') {
-							options = {
-								weekday: 'long',
-								year: 'numeric',
-								month: 'long',
-								day: 'numeric',
-								hour: 'numeric',
-								minute: '2-digit',
-								hour12: true
-							};
-						} else if (format === 'list') {
-							options = {
-								month: 'short',
-								day: 'numeric',
-								hour: 'numeric',
-								minute: '2-digit',
-								hour12: true
-							};
-						}
-
-						el.textContent = new Intl.DateTimeFormat('default', options).format(date);
-						el.removeAttribute('data-local-time'); // Prevent re-processing
-					});
-				}
-
-				document.addEventListener('DOMContentLoaded', formatLocalTimes);
-				document.addEventListener('htmx:afterSettle', formatLocalTimes);
-
-				document.addEventListener('htmx:afterHistoryRestore', function() {
-					const path = window.location.pathname;
-					const mailboxMatch = path.match(/^\/mailbox\/([0-9a-f-]{36})/);
-					if (mailboxMatch) {
-						htmx.ajax('GET', path + window.location.search, { target: '#main-content', swap: 'innerHTML' });
-					}
-				});
-
-				document.addEventListener('htmx:configRequest', function(evt) {
-                    // Ensure the latest token is always pulled from the meta tag
-                    evt.detail.headers['X-CSRF-Token'] = document.querySelector('meta[name="csrf-token"]').content;
-                });
-
-                document.addEventListener('htmx:afterRequest', function(evt) {
-                    // If the server sent a new token in the response header, update the meta tag
-                    let newToken = evt.detail.xhr.getResponseHeader("X-CSRF-Token");
-                    if (newToken) {
-                        document.querySelector('meta[name="csrf-token"]').content = newToken;
-                    }
-                });
-				function initCSSEditors() {
-					document.querySelectorAll('textarea[data-css-editor]').forEach(function(ta) {
-						if (ta.nextElementSibling && ta.nextElementSibling.classList.contains('CodeMirror')) return;
-						const editor = CodeMirror.fromTextArea(ta, {
-							mode: 'text/css',
-							lineNumbers: true,
-							extraKeys: {'Ctrl-S': function() { ta.closest('form').querySelector('[type="submit"]')?.click(); }}
-						});
-						const cm = editor.getWrapperElement();
-						cm.style.height = '120px';
-						editor.setSize(null, '120px');
-						editor.on('change', function() { editor.save(); ta.dispatchEvent(new Event('input', { bubbles: true })); });
-					});
-				}
-				document.addEventListener('DOMContentLoaded', initCSSEditors);
-				document.addEventListener('htmx:afterSettle', initCSSEditors);
-
-				document.addEventListener('htmx:afterSettle', function() {
-					const path = window.location.pathname;
-					const params = new URLSearchParams(window.location.search);
-					const mailboxMatch = path.match(/^\/mailbox\/([0-9a-f-]{36})(\/(.+))?/);
-					if (mailboxMatch) {
-						const mailboxID = mailboxMatch[1];
-						const sub = mailboxMatch[3] || '';
-						const filter = sub.startsWith('filters') ? 'filters' : (params.get('filter') || 'unread');
-						window.dispatchEvent(new CustomEvent('nav-update', { detail: { mailboxID, filter } }));
-					} else if (path.startsWith('/contacts')) {
-						window.dispatchEvent(new CustomEvent('nav-update', { detail: { filter: 'contacts' } }));
-					}
-				});
-			</script>
+			<meta name="htmx-config" content='{"historyCacheSize": 0, "refreshOnHistoryMiss": true}'/>
+			<link rel="icon" type="image/png" href={ static.AssetURL("/static/img/favicon.png") }/>
+			<link rel="stylesheet" href={ static.AssetURL("/static/css/output.css") }/>
+			<link rel="stylesheet" href={ static.AssetURL("/static/vendor/trix.css") }/>
+			<link rel="stylesheet" href={ static.AssetURL("/static/vendor/codemirror.min.css") }/>
+			<script src={ static.AssetURL("/static/vendor/htmx.min.js") }></script>
+			<script src={ static.AssetURL("/static/vendor/htmx-ext-sse.js") }></script>
+			<script defer src={ static.AssetURL("/static/vendor/alpine.min.js") }></script>
+			<script defer src={ static.AssetURL("/static/vendor/trix.umd.min.js") }></script>
+			<script defer src={ static.AssetURL("/static/vendor/codemirror.min.js") }></script>
+			<script defer src={ static.AssetURL("/static/vendor/codemirror-css.min.js") }></script>
+			<script defer src={ static.AssetURL("/static/js/app.js") }></script>
 		</head>
 		<body class="h-full bg-gray-50 text-gray-900 font-sans antialiased">
 			{ children... }
+			<!-- Global toast notifications -->
+			<div
+				x-data="{
+					toasts: [],
+					add(detail) {
+						if (!detail || !detail.message) return;
+						const id = Date.now() + Math.random();
+						this.toasts.push({ id, message: detail.message, type: detail.type || 'info' });
+						setTimeout(() => this.remove(id), detail.type === 'error' ? 6000 : 3500);
+					},
+					remove(id) {
+						this.toasts = this.toasts.filter(t => t.id !== id);
+					}
+				}"
+				@mailaroo:toast.window="add($event.detail)"
+				aria-live="polite"
+				class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm pointer-events-none"
+			>
+				<template x-for="toast in toasts" :key="toast.id">
+					<div
+						x-transition:enter="transition ease-out duration-200"
+						x-transition:enter-start="opacity-0 translate-y-2"
+						x-transition:enter-end="opacity-100 translate-y-0"
+						x-transition:leave="transition ease-in duration-150"
+						x-transition:leave-start="opacity-100 translate-y-0"
+						x-transition:leave-end="opacity-0 translate-y-2"
+						class="pointer-events-auto flex items-start gap-3 px-4 py-3 rounded-xl shadow-lg border text-sm font-medium"
+						:class="{
+							'bg-red-50 text-red-800 border-red-200': toast.type === 'error',
+							'bg-green-50 text-green-800 border-green-200': toast.type === 'success',
+							'bg-gray-900 text-white border-gray-800': toast.type !== 'error' && toast.type !== 'success'
+						}"
+					>
+						<span class="flex-1 break-words" x-text="toast.message"></span>
+						<button
+							type="button"
+							@click="remove(toast.id)"
+							class="opacity-60 hover:opacity-100 transition-opacity cursor-pointer shrink-0"
+							aria-label="Dismiss"
+						>
+							<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+							</svg>
+						</button>
+					</div>
+				</template>
+			</div>
 		</body>
 	</html>
 }

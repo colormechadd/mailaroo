@@ -75,12 +75,11 @@ func (s *Server) handleEmailView(w http.ResponseWriter, r *http.Request) {
 	}
 	senderBlocked := senderBlockRule != nil
 
-	counts := s.getCounts(r.Context(), email.MailboxID, user.ID)
 	contactCSS := ""
 	if senderContact != nil {
 		contactCSS = senderContact.CustomCSS
 	}
-	s.render(w, r, user, mailboxes, email.MailboxID, "all", counts, templates.EmailDetail(email, attachments, htmlBody, plainBody, unsubInfo, senderContact, senderBlocked, user.CustomCSS, contactCSS), truncateTitle(email.Subject, 60))
+	s.render(w, r, user, mailboxes, email.MailboxID, "all", templates.EmailDetail(email, attachments, htmlBody, plainBody, unsubInfo, senderContact, senderBlocked, user.CustomCSS, contactCSS), truncateTitle(email.Subject, 60))
 }
 
 func (s *Server) handleEmailStar(w http.ResponseWriter, r *http.Request) {
@@ -137,7 +136,8 @@ func (s *Server) handleEmailStar(w http.ResponseWriter, r *http.Request) {
 	if senderContact != nil {
 		starContactCSS = senderContact.CustomCSS
 	}
-	templates.EmailDetail(email, attachments, htmlBody, plainBody, unsubInfo, senderContact, starBlockRule != nil, user.CustomCSS, starContactCSS).Render(r.Context(), w)
+	mailboxes, _ := s.DB.GetMailboxesByUserID(r.Context(), user.ID)
+	s.render(w, r, user, mailboxes, email.MailboxID, "all", templates.EmailDetail(email, attachments, htmlBody, plainBody, unsubInfo, senderContact, starBlockRule != nil, user.CustomCSS, starContactCSS), truncateTitle(email.Subject, 60))
 }
 
 func (s *Server) handleBulkEmailAction(w http.ResponseWriter, r *http.Request) {
@@ -193,11 +193,11 @@ func (s *Server) handleBulkEmailAction(w http.ResponseWriter, r *http.Request) {
 
 	filter := r.URL.Query().Get("filter")
 	if filter == "" {
-		filter = "unread"
+		filter = "mail"
 	}
+	category := r.URL.Query().Get("category")
 	mailboxes, _ := s.DB.GetMailboxesByUserID(r.Context(), user.ID)
-	counts := s.getCounts(r.Context(), mailboxID, user.ID)
-	emails, err := s.DB.SearchEmails(r.Context(), mailboxID, user.ID, db.EmailFilter{View: filter}, 50, nil, nil)
+	emails, err := s.DB.SearchEmails(r.Context(), mailboxID, user.ID, db.EmailFilter{View: filter, Category: category}, 50, nil, nil)
 
 	if err != nil {
 		s.logger.Error("failed to fetch emails after bulk action", "error", err)
@@ -209,8 +209,8 @@ func (s *Server) handleBulkEmailAction(w http.ResponseWriter, r *http.Request) {
 	if cs, err := s.DB.ListContacts(r.Context(), mailboxID); err == nil {
 		contacts = buildContactsMap(cs)
 	}
-	w.Header().Set("HX-Trigger", "updateUnreadCount")
-	s.render(w, r, user, mailboxes, mailboxID, filter, counts, templates.MailboxContent(mailboxID, filter, emails, "", hasMore, contacts, nil, ""), "")
+	categoryCounts, _ := s.DB.CountEmailsByCategory(r.Context(), mailboxID, user.ID, filter)
+	s.render(w, r, user, mailboxes, mailboxID, filter, templates.MailboxContent(mailboxID, filter, emails, "", hasMore, contacts, categoryCounts, category), filterTitle(filter))
 }
 
 func (s *Server) handleEmailDelete(w http.ResponseWriter, r *http.Request) {
@@ -239,15 +239,11 @@ func (s *Server) handleEmailDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	dest := "/mailbox/" + email.MailboxID.String()
+	dest := "/mailbox/" + email.MailboxID.String() + "?filter=mail"
 	if email.Direction == models.DirectionOutbound {
-		dest += "?filter=sent"
+		dest = "/mailbox/" + email.MailboxID.String() + "?filter=sent"
 	}
-	if r.Header.Get("HX-Request") == "true" {
-		w.Header().Set("HX-Redirect", dest)
-		return
-	}
-	http.Redirect(w, r, dest, http.StatusSeeOther)
+	htmxNavigate(w, r, dest)
 }
 
 func (s *Server) handleEmailDeleteAndBlock(w http.ResponseWriter, r *http.Request) {
@@ -280,11 +276,8 @@ func (s *Server) handleEmailDeleteAndBlock(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	if r.Header.Get("HX-Request") == "true" {
-		w.Header().Set("HX-Redirect", "/mailbox/"+email.MailboxID.String())
-		return
-	}
-	http.Redirect(w, r, "/mailbox/"+email.MailboxID.String(), http.StatusSeeOther)
+	w.Header().Set("HX-Trigger", `{"showToast":"Deleted and blocked sender"}`)
+	htmxNavigate(w, r, "/mailbox/"+email.MailboxID.String()+"?filter=mail")
 }
 
 func (s *Server) handleEmailRelease(w http.ResponseWriter, r *http.Request) {
@@ -308,11 +301,8 @@ func (s *Server) handleEmailRelease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if r.Header.Get("HX-Request") == "true" {
-		w.Header().Set("HX-Redirect", "/mailbox/"+email.MailboxID.String()+"?filter=quarantined")
-		return
-	}
-	http.Redirect(w, r, "/mailbox/"+email.MailboxID.String()+"?filter=quarantined", http.StatusSeeOther)
+	w.Header().Set("HX-Trigger", `{"showToast":"Released from quarantine"}`)
+	htmxNavigate(w, r, "/mailbox/"+email.MailboxID.String()+"?filter=quarantined")
 }
 
 func (s *Server) handleEmailMarkSpam(w http.ResponseWriter, r *http.Request) {
@@ -343,7 +333,8 @@ func (s *Server) handleEmailCategory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.Redirect(w, r, "/email/"+emailID.String(), http.StatusSeeOther)
+	w.Header().Set("HX-Trigger", `{"showToast":"Category updated"}`)
+	htmxNavigate(w, r, "/email/"+emailID.String())
 }
 
 func (s *Server) handleEmailUnsubscribe(w http.ResponseWriter, r *http.Request) {
@@ -429,7 +420,8 @@ func (s *Server) handleEmailBlockSender(w http.ResponseWriter, r *http.Request) 
 	if senderContact != nil {
 		blockContactCSS = senderContact.CustomCSS
 	}
-	templates.EmailDetail(email, attachments, htmlBody, plainBody, unsubInfo, senderContact, true, user.CustomCSS, blockContactCSS).Render(r.Context(), w)
+	mailboxes, _ := s.DB.GetMailboxesByUserID(r.Context(), user.ID)
+	s.render(w, r, user, mailboxes, email.MailboxID, "all", templates.EmailDetail(email, attachments, htmlBody, plainBody, unsubInfo, senderContact, true, user.CustomCSS, blockContactCSS), truncateTitle(email.Subject, 60))
 }
 
 func (s *Server) handleManualBlockSender(w http.ResponseWriter, r *http.Request) {
@@ -456,7 +448,8 @@ func (s *Server) handleManualBlockSender(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	http.Redirect(w, r, "/mailbox/"+mailboxID.String()+"/filters", http.StatusSeeOther)
+	w.Header().Set("HX-Trigger", `{"showToast":"Sender blocked"}`)
+	htmxNavigate(w, r, "/mailbox/"+mailboxID.String()+"/filters")
 }
 
 func (s *Server) handleUnblockSender(w http.ResponseWriter, r *http.Request) {
@@ -520,12 +513,7 @@ func (s *Server) handleEmailLearn(w http.ResponseWriter, r *http.Request, spam b
 		}
 	}
 
-	redirectURL := "/email/" + emailID.String()
-	if r.Header.Get("HX-Request") == "true" {
-		w.Header().Set("HX-Redirect", redirectURL)
-		return
-	}
-	http.Redirect(w, r, redirectURL, http.StatusSeeOther)
+	htmxNavigate(w, r, "/email/"+emailID.String())
 }
 
 func (s *Server) handleEmailHeaders(w http.ResponseWriter, r *http.Request) {
@@ -553,8 +541,7 @@ func (s *Server) handleEmailHeaders(w http.ResponseWriter, r *http.Request) {
 		s.logger.Error("failed to fetch mailboxes", "user_id", user.ID, "error", err)
 	}
 
-	counts := s.getCounts(r.Context(), email.MailboxID, user.ID)
-	s.render(w, r, user, mailboxes, email.MailboxID, "all", counts, templates.EmailHeaders(email, headers), truncateTitle(email.Subject, 60))
+	s.render(w, r, user, mailboxes, email.MailboxID, "all", templates.EmailHeaders(email, headers), truncateTitle(email.Subject, 60))
 }
 
 func (s *Server) handleEmailPipeline(w http.ResponseWriter, r *http.Request) {
@@ -576,8 +563,6 @@ func (s *Server) handleEmailPipeline(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.Error("failed to fetch mailboxes", "user_id", user.ID, "error", err)
 	}
-	counts := s.getCounts(r.Context(), email.MailboxID, user.ID)
-
 	if email.Direction == models.DirectionOutbound {
 		jobs, err := s.DB.GetOutboundJobsByEmailID(r.Context(), emailID)
 		if err != nil {
@@ -591,7 +576,7 @@ func (s *Server) handleEmailPipeline(w http.ResponseWriter, r *http.Request) {
 			}
 			details = append(details, templates.OutboundJobDetail{Job: job, Attempts: attempts})
 		}
-		s.render(w, r, user, mailboxes, email.MailboxID, "sent", counts, templates.EmailOutboundPipeline(email, details), truncateTitle(email.Subject, 60))
+		s.render(w, r, user, mailboxes, email.MailboxID, "sent", templates.EmailOutboundPipeline(email, details), truncateTitle(email.Subject, 60))
 		return
 	}
 
@@ -609,5 +594,5 @@ func (s *Server) handleEmailPipeline(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.render(w, r, user, mailboxes, email.MailboxID, "all", counts, templates.EmailPipeline(email, steps), truncateTitle(email.Subject, 60))
+	s.render(w, r, user, mailboxes, email.MailboxID, "all", templates.EmailPipeline(email, steps), truncateTitle(email.Subject, 60))
 }

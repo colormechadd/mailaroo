@@ -1,14 +1,16 @@
 package templates
 
 import (
+	"net/url"
+	"time"
+
 	"github.com/colormechadd/mailaroo/pkg/models"
 	"github.com/google/uuid"
-	"time"
 )
 
 templ ContactsPage(mailboxID uuid.UUID, mbName string, contacts []models.Contact, selected *models.Contact, recentEmails []models.Email, showNew bool, blockRule *models.MailboxBlockRule) {
 	{{ base := "/mailbox/" + mailboxID.String() + "/contacts" }}
-	<div class="flex-1 flex h-full overflow-hidden animate-in fade-in duration-300">
+	<div class="flex-1 flex h-full overflow-hidden">
 		<!-- Contact List -->
 		<div class="w-80 flex-shrink-0 border-r border-purple-100 flex flex-col bg-white">
 			<!-- Header -->
@@ -199,9 +201,10 @@ templ contactEditForm(mailboxID uuid.UUID, c *models.Contact, recentEmails []mod
 					</svg>
 				</button>
 				<!-- View emails from this contact -->
+				{{ searchContactURL := "/mailbox/" + mailboxID.String() + "/search?q=" + url.QueryEscape(c.Email) }}
 				<a
-					:href={ "'/mailbox/' + currentMailboxID + '/search?q=' + encodeURIComponent('" + c.Email + "')" }
-					:hx-get={ "'/mailbox/' + currentMailboxID + '/search?q=' + encodeURIComponent('" + c.Email + "')" }
+					href={ templ.URL(searchContactURL) }
+					hx-get={ searchContactURL }
 					hx-target="#main-content"
 					hx-push-url="true"
 					title="View emails from this contact"
@@ -272,6 +275,7 @@ templ contactEditForm(mailboxID uuid.UUID, c *models.Contact, recentEmails []mod
 				<h4 class="text-xs font-bold text-gray-500 uppercase tracking-wider">Recent Emails</h4>
 				for _, e := range recentEmails {
 					<a
+						href={ templ.URL("/email/" + e.ID.String()) }
 						hx-get={ "/email/" + e.ID.String() }
 						hx-target="#main-content"
 						hx-push-url="true"

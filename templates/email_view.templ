@@ -2,10 +2,12 @@ package templates
 
 import (
 	"fmt"
-	"github.com/colormechadd/mailaroo/pkg/models"
-	"github.com/google/uuid"
+	"regexp"
 	"strings"
 	"time"
+
+	"github.com/colormechadd/mailaroo/pkg/models"
+	"github.com/google/uuid"
 )
 
 templ EmailDetail(email *models.Email, attachments []models.EmailAttachment, htmlBody string, plainBody string, unsubInfo *models.UnsubscribeInfo, senderContact *models.Contact, senderBlocked bool, userCustomCSS string, contactCustomCSS string) {
@@ -26,8 +28,7 @@ templ EmailDetail(email *models.Email, attachments []models.EmailAttachment, htm
 			defaultContentType = "text"
 		}
 	}}
-	<div class="flex-1 flex flex-col h-full bg-white overflow-hidden animate-in fade-in duration-300" x-data={ fmt.Sprintf(`{ contentType: "%s" }`, defaultContentType) }>
-		@CustomEmailCSS(userCustomCSS, contactCustomCSS)
+	<div class="flex-1 flex flex-col h-full bg-white overflow-hidden" x-data={ fmt.Sprintf(`{ contentType: "%s" }`, defaultContentType) }>
 		<header class="px-8 py-6 flex flex-col space-y-6">
 			<div class="flex items-center justify-between">
 				<div class="flex-1 min-w-0">
@@ -266,33 +267,20 @@ templ EmailDetail(email *models.Email, attachments []models.EmailAttachment, htm
 		<div class="border-t border-gray-200"></div>
 		<div class="flex-1 overflow-y-auto w-full">
 			if htmlBody != "" {
-				<div x-show="contentType === 'html'" class="email-body-html">
-					@templ.Raw(htmlBody)
+				<div x-show="contentType === 'html'" class="w-full">
+					<iframe
+						data-email-frame
+						srcdoc={ buildEmailIframeDoc(htmlBody, userCustomCSS, contactCustomCSS) }
+						sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+						referrerpolicy="no-referrer"
+						class="w-full border-0 block"
+						style="min-height: 400px;"
+						title="Email content"
+					></iframe>
 				</div>
-				if isMixed {
-					<script>
-						document.addEventListener('alpine:init', function() {
-							document.querySelectorAll('.email-body-html a').forEach(function(a) {
-								const href = a.getAttribute('href') || '';
-								if (href.startsWith('#')) return;
-								a.setAttribute('target', '_blank');
-								a.setAttribute('rel', 'noopener noreferrer');
-							});
-						});
-					</script>
-				} else {
-					<script>
-						document.querySelectorAll('.email-body-html a').forEach(function(a) {
-							const href = a.getAttribute('href') || '';
-							if (href.startsWith('#')) return;
-							a.setAttribute('target', '_blank');
-							a.setAttribute('rel', 'noopener noreferrer');
-						});
-					</script>
-				}
 			}
 			if plainBody != "" {
-				<div x-show="contentType === 'text'" x-cloak class="whitespace-pre-wrap font-sans text-gray-800 leading-relaxed text-base">
+				<div x-show="contentType === 'text'" x-cloak class="px-8 py-6 whitespace-pre-wrap font-sans text-gray-800 leading-relaxed text-base">
 					{ plainBody }
 				</div>
 			}
@@ -383,46 +371,68 @@ templ EmailListStarButton(emailID uuid.UUID, isStar bool) {
 	</button>
 }
 
-templ CustomEmailCSS(userCSS, contactCSS string) {
-	if userCSS != "" {
-		@templ.Raw("<style type=\"text/css\">\n" + prefixEmailCSS(userCSS) + "\n</style>")
-	}
-	if contactCSS != "" {
-		@templ.Raw("<style type=\"text/css\">\n" + prefixEmailCSS(contactCSS) + "\n</style>")
-	}
+var closingStyleRe = regexp.MustCompile(`(?i)</style`)
+
+func safeCSSForStyleTag(css string) string {
+	return closingStyleRe.ReplaceAllString(css, `<\/style`)
 }
 
-func prefixEmailCSS(css string) string {
-	if css == "" {
-		return ""
+// buildEmailIframeDoc builds an isolated HTML document for rendering inside a
+// sandboxed <iframe srcdoc>. Email styles, IDs, and custom CSS stay completely
+// isolated from the main Mailaroo UI.
+func buildEmailIframeDoc(htmlBody, userCSS, contactCSS string) string {
+	var head strings.Builder
+	head.WriteString(`<meta charset="UTF-8">`)
+	head.WriteString(`<base target="_blank">`)
+	head.WriteString(`<style>
+html, body {
+	margin: 0;
+	padding: 0;
+	background: #ffffff;
+	color: #111827;
+	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+	font-size: 15px;
+	line-height: 1.5;
+	overflow-wrap: break-word;
+	word-wrap: break-word;
+}
+body {
+	padding: 20px 32px;
+}
+img {
+	max-width: 100%;
+	height: auto;
+}
+a {
+	text-decoration: underline;
+}
+blockquote {
+	border-left: 2px solid #d1d5db;
+	margin: 0.5em 0;
+	padding: 0 0 0 0.75em;
+	color: #4b5563;
+}
+blockquote blockquote {
+	margin: 0.25em 0;
+}
+pre {
+	overflow-x: auto;
+}
+</style>`)
+	if strings.TrimSpace(userCSS) != "" {
+		head.WriteString("<style>\n")
+		head.WriteString(safeCSSForStyleTag(userCSS))
+		head.WriteString("\n</style>")
 	}
-	var result strings.Builder
-	blocks := strings.Split(css, "}")
-	for _, block := range blocks {
-		block = strings.TrimSpace(block)
-		if block == "" {
-			continue
-		}
-		if strings.HasPrefix(block, "@") {
-			result.WriteString(block + "}")
-			continue
-		}
-		braceIdx := strings.Index(block, "{")
-		if braceIdx == -1 {
-			result.WriteString(block + "}")
-			continue
-		}
-		selectorsStr := strings.TrimSpace(block[:braceIdx])
-		body := strings.TrimSpace(block[braceIdx:])
-		if selectorsStr == "" {
-			result.WriteString(body + "}")
-			continue
-		}
-		parts := strings.Split(selectorsStr, ",")
-		for i, part := range parts {
-			parts[i] = ".email-body-html " + strings.TrimSpace(part)
-		}
-		result.WriteString(strings.Join(parts, ", ") + " " + body + "}")
+	if strings.TrimSpace(contactCSS) != "" {
+		head.WriteString("<style>\n")
+		head.WriteString(safeCSSForStyleTag(contactCSS))
+		head.WriteString("\n</style>")
 	}
-	return result.String()
+
+	lower := strings.ToLower(htmlBody)
+	if idx := strings.Index(lower, "</head>"); idx >= 0 {
+		return "<!DOCTYPE html>" + htmlBody[:idx] + head.String() + htmlBody[idx:]
+	}
+	return "<!DOCTYPE html><html><head>" + head.String() + "</head><body>" + htmlBody + "</body></html>"
 }

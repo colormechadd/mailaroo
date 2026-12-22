@@ -201,3 +201,50 @@ func rewriteCSSURLs(css string, sign func(string) string) string {
 func isExternalHTTP(s string) bool {
 	return strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://")
 }
+
+// rewriteLinksForDisplay ensures all non-anchor <a> links open safely in a new
+// tab with target="_blank" and rel="noopener noreferrer".
+func rewriteLinksForDisplay(body string) string {
+	doc, err := html.Parse(strings.NewReader(body))
+	if err != nil {
+		return body
+	}
+	walkLinks(doc)
+	var buf bytes.Buffer
+	html.Render(&buf, doc)
+	return buf.String()
+}
+
+func walkLinks(n *html.Node) {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.ElementNode && c.Data == "a" {
+			rewriteAnchorNode(c)
+		}
+		walkLinks(c)
+	}
+}
+
+func rewriteAnchorNode(n *html.Node) {
+	var href string
+	for _, a := range n.Attr {
+		if a.Key == "href" {
+			href = strings.TrimSpace(a.Val)
+			break
+		}
+	}
+	if href == "" || strings.HasPrefix(href, "#") {
+		return
+	}
+	setAttr(n, "target", "_blank")
+	setAttr(n, "rel", "noopener noreferrer")
+}
+
+func setAttr(n *html.Node, key, val string) {
+	for i := range n.Attr {
+		if n.Attr[i].Key == key {
+			n.Attr[i].Val = val
+			return
+		}
+	}
+	n.Attr = append(n.Attr, html.Attribute{Key: key, Val: val})
+}

@@ -2,9 +2,9 @@ package templates
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/colormechadd/mailaroo/pkg/models"
+	"github.com/colormechadd/mailaroo/static"
 )
 
 type DNSCheckResult struct {
@@ -231,10 +231,10 @@ templ adminUserSendingAddressTable(sendingAddrs []models.SendingAddress, allMail
 						<td class="px-6 py-4">@statusBadge(sa.IsActive)</td>
 						<td class="px-6 py-4 text-right">
 							if sa.IsActive {
-								<form hx-post={ "/admin/sending-addresses/" + sa.ID.String() + "/deactivate" } hx-target="#main-content" hx-swap="innerHTML">
+								<form hx-post={ "/admin/sending-addresses/" + sa.ID.String() + "/deactivate" } hx-target="#main-content" hx-swap="innerHTML" hx-confirm="Deactivate this sending address?">
 									@csrfInput(csrfToken)
 									<input type="hidden" name="redirect_to" value={ "/admin/users/" + userID }/>
-									<button type="submit" class="text-xs font-medium text-red-500 hover:text-red-700 transition-colors" onclick="return confirm('Deactivate this sending address?')">Deactivate</button>
+									<button type="submit" class="text-xs font-medium text-red-500 hover:text-red-700 transition-colors">Deactivate</button>
 								</form>
 							} else {
 								<form hx-post={ "/admin/sending-addresses/" + sa.ID.String() + "/reactivate" } hx-target="#main-content" hx-swap="innerHTML">
@@ -305,13 +305,11 @@ templ adminDomainTable(keys []models.DKIMKey, csrfToken string) {
 						>
 							DNS Records
 						</a>
-						<form class="inline" hx-post={ "/admin/domains/" + k.Domain + "/rotate" } hx-target="#main-content" hx-swap="innerHTML">
+						<form class="inline" hx-post={ "/admin/domains/" + k.Domain + "/rotate" } hx-target="#main-content" hx-swap="innerHTML" hx-confirm={ "Rotate DKIM key for " + k.Domain + "? You must update your DNS TXT record after rotating." }>
 							@csrfInput(csrfToken)
 							<button
 								type="submit"
 								class="text-xs font-medium text-gray-500 hover:text-purple-600 transition-colors"
-								data-confirm={ "Rotate DKIM key for " + k.Domain + "? You must update your DNS TXT record after rotating." }
-								onclick="return confirm(this.dataset.confirm)"
 							>Rotate Key</button>
 						</form>
 					</td>
@@ -357,10 +355,10 @@ templ sendingAddressTable(addrs []models.SendingAddressWithUser, showMailbox boo
 						<td class="px-6 py-4">@statusBadge(sa.IsActive)</td>
 						<td class="px-6 py-4 text-right">
 							if sa.IsActive {
-								<form class="inline" hx-post={ "/admin/sending-addresses/" + sa.ID.String() + "/deactivate" } hx-target="#main-content" hx-swap="innerHTML" hx-push-url={ redirectTo }>
+								<form class="inline" hx-post={ "/admin/sending-addresses/" + sa.ID.String() + "/deactivate" } hx-target="#main-content" hx-swap="innerHTML" hx-push-url={ redirectTo } hx-confirm="Deactivate this sending address?">
 									@csrfInput(csrfToken)
 									<input type="hidden" name="redirect_to" value={ redirectTo }/>
-									<button type="submit" class="text-xs font-medium text-red-500 hover:text-red-700 transition-colors" onclick="return confirm('Deactivate this sending address?')">Deactivate</button>
+									<button type="submit" class="text-xs font-medium text-red-500 hover:text-red-700 transition-colors">Deactivate</button>
 								</form>
 							} else {
 								<form class="inline" hx-post={ "/admin/sending-addresses/" + sa.ID.String() + "/reactivate" } hx-target="#main-content" hx-swap="innerHTML" hx-push-url={ redirectTo }>
@@ -379,45 +377,44 @@ templ sendingAddressTable(addrs []models.SendingAddressWithUser, showMailbox boo
 
 // --- Layout ---
 
-templ AdminDashboard(user *models.User, content templ.Component, csrfToken string, title string) {
+templ AdminSidebarNav(activeSection string, oob bool) {
+	<nav
+		id="admin-sidebar-nav"
+		if oob {
+			hx-swap-oob="outerHTML"
+		}
+		class="flex-1 px-4 space-y-1 overflow-y-auto scrollbar-hide"
+	>
+		@adminNavItem("/admin/users", "Users", activeSection == "users") {
+			@IconContacts()
+		}
+		@adminNavItem("/admin/mailboxes", "Mailboxes", activeSection == "mailboxes") {
+			@IconInbox()
+		}
+		@adminNavItem("/admin/sending-addresses", "Sending Addresses", activeSection == "sending-addresses") {
+			@IconSent()
+		}
+		@adminNavItem("/admin/domains", "Domains", activeSection == "domains") {
+			@IconShield()
+		}
+	</nav>
+}
+
+templ AdminDashboard(user *models.User, activeSection string, content templ.Component, csrfToken string, title string) {
 	@Layout(title+" - Admin", csrfToken) {
 		<div class="flex h-screen w-full overflow-hidden">
 			<!-- Admin Sidebar -->
-			<aside
-				class="w-64 flex-shrink-0 bg-white border-r border-purple-100 flex flex-col"
-				x-data="{
-					path: window.location.pathname,
-					init() {
-						this.updateActive = () => { this.path = window.location.pathname };
-						this.updateActive();
-						document.addEventListener('htmx:afterSettle', this.updateActive);
-						window.addEventListener('popstate', this.updateActive);
-					}
-				}"
-			>
+			<aside class="w-64 flex-shrink-0 bg-white border-r border-purple-100 flex flex-col">
 				<div class="p-6">
 					<div class="flex items-center gap-3 mb-8">
-						<img class="h-10 w-auto" src="/static/img/mailaroo.png" alt="MAILAROO Logo"/>
+						<img class="h-10 w-auto" src={ static.AssetURL("/static/img/mailaroo.png") } alt="MAILAROO Logo"/>
 						<div>
 							<span class="text-xl font-extrabold text-gray-900 tracking-tight">MAILAROO</span>
 							<span class="ml-2 inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-purple-600 text-white">Admin</span>
 						</div>
 					</div>
 				</div>
-				<nav class="flex-1 px-4 space-y-1 overflow-y-auto scrollbar-hide">
-					@adminNavItem("/admin/users", "Users") {
-						@IconContacts()
-					}
-					@adminNavItem("/admin/mailboxes", "Mailboxes") {
-						@IconInbox()
-					}
-					@adminNavItem("/admin/sending-addresses", "Sending Addresses") {
-						@IconSent()
-					}
-					@adminNavItem("/admin/domains", "Domains") {
-						@IconShield()
-					}
-				</nav>
+				@AdminSidebarNav(activeSection, false)
 				<div class="px-4 py-2 border-t border-purple-100">
 					<a
 						href="/"
@@ -435,7 +432,7 @@ templ AdminDashboard(user *models.User, content templ.Component, csrfToken strin
 					<div class="flex items-center px-4 py-3">
 						<div class="flex-shrink-0">
 							<div class="h-10 w-10 rounded-full bg-purple-600 flex items-center justify-center text-white font-bold text-sm shadow-sm">
-								{ strings.ToUpper(user.Username[:2]) }
+								{ userInitials(user.Username) }
 							</div>
 						</div>
 						<div class="ml-3 overflow-hidden">
@@ -443,14 +440,15 @@ templ AdminDashboard(user *models.User, content templ.Component, csrfToken strin
 							<p class="text-sm font-bold text-gray-900 truncate">{ user.Username }</p>
 						</div>
 					</div>
-					<a href="/logout" class="mt-2 block">
-						<button type="button" class="w-full text-left px-4 py-2 text-xs font-bold text-red-500 hover:bg-red-50 rounded-lg transition-colors cursor-pointer flex items-center gap-2">
+					<form method="POST" action="/logout" class="mt-2">
+						@csrfInput(csrfToken)
+						<button type="submit" class="w-full text-left px-4 py-2 text-xs font-bold text-red-500 hover:bg-red-50 rounded-lg transition-colors cursor-pointer flex items-center gap-2">
 							<svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
 								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/>
 							</svg>
 							Sign out
 						</button>
-					</a>
+					</form>
 				</div>
 			</aside>
 			<!-- Main Content Area -->
@@ -461,19 +459,21 @@ templ AdminDashboard(user *models.User, content templ.Component, csrfToken strin
 	}
 }
 
-templ adminNavItem(href string, label string) {
+templ adminNavItem(href string, label string, isActive bool) {
 	<a
 		href={ templ.URL(href) }
 		hx-get={ href }
 		hx-target="#main-content"
 		hx-push-url="true"
 		hx-swap="innerHTML"
-		class="flex items-center gap-3 px-4 py-2 text-sm font-medium rounded-lg transition-colors"
-		:class={ fmt.Sprintf("path.startsWith('%s') ? 'bg-purple-100 text-purple-900' : 'text-gray-500 hover:text-purple-600 hover:bg-purple-50/50'", href) }
+		class={ "flex items-center gap-3 px-4 py-2 text-sm font-medium rounded-lg transition-colors",
+			templ.KV("bg-purple-100 text-purple-900", isActive),
+			templ.KV("text-gray-500 hover:text-purple-600 hover:bg-purple-50/50", !isActive) }
 	>
 		<div
-			class="h-5 w-5"
-			:class={ fmt.Sprintf("path.startsWith('%s') ? 'text-purple-600' : 'text-gray-400'", href) }
+			class={ "h-5 w-5",
+				templ.KV("text-purple-600", isActive),
+				templ.KV("text-gray-400", !isActive) }
 		>
 			{ children... }
 		</div>
@@ -778,9 +778,9 @@ templ AdminMailboxDetail(mb models.Mailbox, users []models.User, allUsers []mode
 								>{ u.Username }</a>
 								@statusBadge(u.IsActive)
 							</div>
-							<form hx-delete={ "/admin/mailboxes/" + mb.ID.String() + "/users/" + u.ID.String() } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true">
+							<form hx-delete={ "/admin/mailboxes/" + mb.ID.String() + "/users/" + u.ID.String() } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" hx-confirm="Remove this user from the mailbox?">
 								@csrfInput(csrfToken)
-								<button type="submit" class="text-xs font-medium text-red-400 hover:text-red-600 transition-colors" onclick="return confirm('Remove this user from the mailbox?')">Remove</button>
+								<button type="submit" class="text-xs font-medium text-red-400 hover:text-red-600 transition-colors">Remove</button>
 							</form>
 						</div>
 					}
@@ -826,9 +826,9 @@ templ AdminMailboxDetail(mb models.Mailbox, users []models.User, allUsers []mode
 									<span class="text-xs text-gray-400">inactive</span>
 								}
 							</div>
-							<form hx-delete={ "/admin/mailboxes/" + mb.ID.String() + "/mappings/" + m.ID.String() } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true">
+							<form hx-delete={ "/admin/mailboxes/" + mb.ID.String() + "/mappings/" + m.ID.String() } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" hx-confirm="Remove this address mapping?">
 								@csrfInput(csrfToken)
-								<button type="submit" class="text-xs font-medium text-red-400 hover:text-red-600 transition-colors" onclick="return confirm('Remove this address mapping?')">Remove</button>
+								<button type="submit" class="text-xs font-medium text-red-400 hover:text-red-600 transition-colors">Remove</button>
 							</form>
 						</div>
 					}

@@ -1,24 +1,5 @@
 @import "tailwindcss";
-
-/* Prevent Tailwind preflight from breaking email HTML layouts */
-.email-body-html img {
-  display: inline !important;
-}
-
-.email-body-html a {
-  text-decoration: underline;
-}
-
-.email-body-html blockquote {
-  border-left: 2px solid #d1d5db;
-  margin: 0.5em 0;
-  padding: 0 0 0 0.75em;
-  color: #4b5563;
-}
-
-.email-body-html blockquote blockquote {
-  margin: 0.25em 0;
-}
+@source "../../templates/**/*.templ";
 
 button {
   cursor: pointer;
@@ -30,4 +11,35 @@ button {
   &::-webkit-scrollbar {
     display: none;
   }
+}
+
+[x-cloak] {
+  display: none !important;
+}
+
+.refresh-btn.htmx-request svg {
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+trix-toolbar [data-trix-button-group="file-tools"] {
+  display: none !important;
+}
+
+trix-editor {
+  min-height: 300px !important;
+  border: none !important;
+  padding: 1.5rem !important;
+  outline: none !important;
+}
+
+trix-toolbar {
+  border-bottom: 1px solid #f3e8ff !important;
+  padding-top: 0.5rem !important;
+  padding-bottom: 0.5rem !important;
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/colormechadd/mailaroo/templates"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/gorilla/csrf"
 )
 
 func (s *Server) handleAdminRedirect(w http.ResponseWriter, r *http.Request) {
@@ -47,7 +48,7 @@ func (s *Server) handleAdminUserList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	domains := activeDomains(dkimKeys)
-	s.renderAdmin(w, r, user, "users", templates.AdminUserList(users, mailboxes, domains, ""), "Users")
+	s.renderAdmin(w, r, user, "users", templates.AdminUserList(users, mailboxes, domains, csrf.Token(r)), "Users")
 }
 
 func activeDomains(keys []models.DKIMKey) []string {
@@ -205,7 +206,7 @@ func (s *Server) handleAdminUserDetail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal error", http.StatusInternalServerError)
 		return
 	}
-	s.renderAdmin(w, r, admin, "users", templates.AdminUserDetail(*target, mailboxes, allMailboxes, addrs, activeDomains(dkimKeys), ""), target.Username)
+	s.renderAdmin(w, r, admin, "users", templates.AdminUserDetail(*target, mailboxes, allMailboxes, addrs, activeDomains(dkimKeys), csrf.Token(r)), target.Username)
 }
 
 func (s *Server) handleAdminUserToggleActive(w http.ResponseWriter, r *http.Request) {
@@ -352,7 +353,7 @@ func (s *Server) handleAdminMailboxList(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "Internal error", http.StatusInternalServerError)
 		return
 	}
-	s.renderAdmin(w, r, user, "mailboxes", templates.AdminMailboxList(mailboxes, ""), "Mailboxes")
+	s.renderAdmin(w, r, user, "mailboxes", templates.AdminMailboxList(mailboxes, csrf.Token(r)), "Mailboxes")
 }
 
 func (s *Server) handleAdminMailboxCreate(w http.ResponseWriter, r *http.Request) {
@@ -423,7 +424,7 @@ func (s *Server) handleAdminMailboxDetail(w http.ResponseWriter, r *http.Request
 		return
 	}
 	from := safeRedirect(r.URL.Query().Get("from"), "/admin/mailboxes")
-	s.renderAdmin(w, r, user, "mailboxes", templates.AdminMailboxDetail(*mb, mbUsers, allUsers, mappings, sendingAddrs, activeDomains(dkimKeys), from, ""), mb.Name)
+	s.renderAdmin(w, r, user, "mailboxes", templates.AdminMailboxDetail(*mb, mbUsers, allUsers, mappings, sendingAddrs, activeDomains(dkimKeys), from, csrf.Token(r)), mb.Name)
 }
 
 func (s *Server) handleAdminMailboxRemoveUser(w http.ResponseWriter, r *http.Request) {
@@ -630,7 +631,7 @@ func (s *Server) handleAdminSendingAddressList(w http.ResponseWriter, r *http.Re
 		http.Error(w, "Internal error", http.StatusInternalServerError)
 		return
 	}
-	s.renderAdmin(w, r, user, "sending-addresses", templates.AdminSendingAddressList(addrs, users, mailboxes, ""), "Sending Addresses")
+	s.renderAdmin(w, r, user, "sending-addresses", templates.AdminSendingAddressList(addrs, users, mailboxes, csrf.Token(r)), "Sending Addresses")
 }
 
 func (s *Server) handleAdminSendingAddressCreate(w http.ResponseWriter, r *http.Request) {
@@ -718,7 +719,7 @@ func (s *Server) handleAdminDomainList(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal error", http.StatusInternalServerError)
 		return
 	}
-	s.renderAdmin(w, r, user, "domains", templates.AdminDomainList(keys, ""), "Domains")
+	s.renderAdmin(w, r, user, "domains", templates.AdminDomainList(keys, csrf.Token(r)), "Domains")
 }
 
 func (s *Server) handleAdminDomainCreate(w http.ResponseWriter, r *http.Request) {
@@ -765,7 +766,7 @@ func (s *Server) handleAdminDomainCreate(w http.ResponseWriter, r *http.Request)
 	smtpDomain := s.Config.SMTP.Domain
 	mxRecord := smtpDomain + "."
 	spfRecord := fmt.Sprintf("v=spf1 mx include:%s ~all", smtpDomain)
-	s.renderAdmin(w, r, user, "domains", templates.AdminDomainDNS(domain, key.Selector, mxRecord, spfRecord, dnsValue, "", nil), domain+" DNS")
+	s.renderAdmin(w, r, user, "domains", templates.AdminDomainDNS(domain, key.Selector, mxRecord, spfRecord, dnsValue, csrf.Token(r), nil), domain+" DNS")
 }
 
 func (s *Server) handleAdminDomainDNS(w http.ResponseWriter, r *http.Request) {
@@ -795,7 +796,7 @@ func (s *Server) handleAdminDomainDNS(w http.ResponseWriter, r *http.Request) {
 	smtpDomain := s.Config.SMTP.Domain
 	mxRecord := smtpDomain + "."
 	spfRecord := fmt.Sprintf("v=spf1 mx include:%s ~all", smtpDomain)
-	s.renderAdmin(w, r, user, "domains", templates.AdminDomainDNS(domain, key.Selector, mxRecord, spfRecord, dnsValue, "", nil), domain+" DNS")
+	s.renderAdmin(w, r, user, "domains", templates.AdminDomainDNS(domain, key.Selector, mxRecord, spfRecord, dnsValue, csrf.Token(r), nil), domain+" DNS")
 }
 
 func (s *Server) handleAdminDomainVerify(w http.ResponseWriter, r *http.Request) {
@@ -832,7 +833,7 @@ func (s *Server) handleAdminDomainVerify(w http.ResponseWriter, r *http.Request)
 	user := r.Context().Value("user").(*models.User)
 	mxRecord := smtpDomain + "."
 	spfRecord := fmt.Sprintf("v=spf1 mx include:%s ~all", smtpDomain)
-	s.renderAdmin(w, r, user, "domains", templates.AdminDomainDNS(domain, key.Selector, mxRecord, spfRecord, expectedDKIM, "", results), domain+" DNS")
+	s.renderAdmin(w, r, user, "domains", templates.AdminDomainDNS(domain, key.Selector, mxRecord, spfRecord, expectedDKIM, csrf.Token(r), results), domain+" DNS")
 }
 
 func (s *Server) handleAdminDomainRotate(w http.ResponseWriter, r *http.Request) {
@@ -871,7 +872,7 @@ func (s *Server) handleAdminDomainRotate(w http.ResponseWriter, r *http.Request)
 	smtpDomain := s.Config.SMTP.Domain
 	mxRecord := smtpDomain + "."
 	spfRecord := fmt.Sprintf("v=spf1 mx include:%s ~all", smtpDomain)
-	s.renderAdmin(w, r, user, "domains", templates.AdminDomainDNS(domain, existing.Selector, mxRecord, spfRecord, dnsValue, "", nil), domain+" DNS")
+	s.renderAdmin(w, r, user, "domains", templates.AdminDomainDNS(domain, existing.Selector, mxRecord, spfRecord, dnsValue, csrf.Token(r), nil), domain+" DNS")
 }
 
 func checkMX(ctx context.Context, domain string, smtpDomain string) templates.DNSCheckResult {

@@ -14,6 +14,7 @@ import (
 	"github.com/colormechadd/mailaroo/internal/proxy"
 	"github.com/colormechadd/mailaroo/internal/rspamd"
 	"github.com/colormechadd/mailaroo/internal/storage"
+	"github.com/colormechadd/mailaroo/static"
 	"github.com/go-chi/chi/v5"
 	chiMiddleware "github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
@@ -248,6 +249,7 @@ func (s *Server) Routes() http.Handler {
 	r.Use(s.slogLogger)
 	r.Use(chiMiddleware.Recoverer)
 	r.Use(securityHeaders)
+	r.Use(htmxCacheHeaders)
 	r.Use(htmxCSRFMiddleware)
 
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
@@ -259,12 +261,20 @@ func (s *Server) Routes() http.Handler {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 	})
 
-	fs := http.FileServer(http.Dir("static"))
-	r.Handle("/static/*", http.StripPrefix("/static/", fs))
+	fs := http.FileServer(http.FS(static.FS))
+	r.Handle("/static/*", http.StripPrefix("/static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("v") != "" {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "public, max-age=3600")
+		}
+		fs.ServeHTTP(w, r)
+	})))
 
 	r.Get("/login", s.handleLoginGet)
 	r.Post("/login", s.handleLoginPost)
 	r.Get("/logout", s.handleLogout)
+	r.Post("/logout", s.handleLogout)
 	r.Get("/forgot-password", s.handleForgotPasswordGet)
 	r.Post("/forgot-password", s.handleForgotPasswordPost)
 	r.Get("/reset-password", s.handleResetPasswordGet)
@@ -333,6 +343,7 @@ func (s *Server) Routes() http.Handler {
 		r.Get("/mailbox/{mailboxID}/filters/new", s.handleFilterRuleNew)
 		r.Get("/mailbox/{mailboxID}/filters/{ruleID}/edit", s.handleFilterRuleEdit)
 		r.Put("/mailbox/{mailboxID}/filters/{ruleID}", s.handleFilterRuleUpdate)
+		r.Post("/mailbox/{mailboxID}/filters/{ruleID}", s.handleFilterRuleUpdate)
 		r.Delete("/mailbox/{mailboxID}/filters/{ruleID}", s.handleFilterRuleDelete)
 		r.Post("/mailbox/{mailboxID}/filters/reorder", s.handleFilterRuleReorder)
 		r.Post("/mailbox/{mailboxID}/block-rules", s.handleManualBlockSender)

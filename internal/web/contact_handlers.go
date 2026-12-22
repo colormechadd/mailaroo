@@ -69,8 +69,7 @@ func (s *Server) handleContactsPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	showNew := r.URL.Query().Get("new") == "1"
-	counts := s.getCounts(r.Context(), mailboxID, user.ID)
-	s.render(w, r, user, mailboxes, mailboxID, "contacts", counts, templates.ContactsPage(mailboxID, mailboxName(mailboxes, mailboxID), contacts, selected, recentEmails, showNew, s.contactBlockRule(r.Context(), mailboxID, selected)), "Contacts")
+	s.render(w, r, user, mailboxes, mailboxID, "contacts", templates.ContactsPage(mailboxID, mailboxName(mailboxes, mailboxID), contacts, selected, recentEmails, showNew, s.contactBlockRule(r.Context(), mailboxID, selected)), "Contacts")
 }
 
 func (s *Server) handleContactView(w http.ResponseWriter, r *http.Request) {
@@ -111,8 +110,7 @@ func (s *Server) handleContactView(w http.ResponseWriter, r *http.Request) {
 		s.logger.Error("failed to fetch recent emails for contact", "contact_id", contactID, "error", err)
 	}
 
-	counts := s.getCounts(r.Context(), mailboxID, user.ID)
-	s.render(w, r, user, mailboxes, mailboxID, "contacts", counts, templates.ContactsPage(mailboxID, mailboxName(mailboxes, mailboxID), contacts, selected, recentEmails, false, s.contactBlockRule(r.Context(), mailboxID, selected)), "Contacts")
+	s.render(w, r, user, mailboxes, mailboxID, "contacts", templates.ContactsPage(mailboxID, mailboxName(mailboxes, mailboxID), contacts, selected, recentEmails, false, s.contactBlockRule(r.Context(), mailboxID, selected)), "Contacts")
 }
 
 func (s *Server) handleContactSearch(w http.ResponseWriter, r *http.Request) {
@@ -207,7 +205,8 @@ func (s *Server) handleContactCreate(w http.ResponseWriter, r *http.Request) {
 	contacts, _ := s.DB.ListContacts(r.Context(), mailboxID)
 	recentEmails, _ := s.DB.SearchEmails(r.Context(), mailboxID, user.ID, db.EmailFilter{Participant: created.Email}, 3, nil, nil)
 	mailboxes, _ := s.DB.GetMailboxesByUserID(r.Context(), user.ID)
-	templates.ContactsPage(mailboxID, mailboxName(mailboxes, mailboxID), contacts, created, recentEmails, false, s.contactBlockRule(r.Context(), mailboxID, created)).Render(r.Context(), w)
+	w.Header().Set("HX-Trigger", `{"showToast":"Contact created"}`)
+	s.render(w, r, user, mailboxes, mailboxID, "contacts", templates.ContactsPage(mailboxID, mailboxName(mailboxes, mailboxID), contacts, created, recentEmails, false, s.contactBlockRule(r.Context(), mailboxID, created)), "Contacts")
 }
 
 func (s *Server) handleContactUpdate(w http.ResponseWriter, r *http.Request) {
@@ -268,7 +267,8 @@ func (s *Server) handleContactUpdate(w http.ResponseWriter, r *http.Request) {
 		recentEmails, _ = s.DB.SearchEmails(r.Context(), mailboxID, user.ID, db.EmailFilter{Participant: updated.Email}, 3, nil, nil)
 	}
 	mailboxes, _ := s.DB.GetMailboxesByUserID(r.Context(), user.ID)
-	templates.ContactsPage(mailboxID, mailboxName(mailboxes, mailboxID), contacts, updated, recentEmails, false, s.contactBlockRule(r.Context(), mailboxID, updated)).Render(r.Context(), w)
+	w.Header().Set("HX-Trigger", `{"showToast":"Contact saved"}`)
+	s.render(w, r, user, mailboxes, mailboxID, "contacts", templates.ContactsPage(mailboxID, mailboxName(mailboxes, mailboxID), contacts, updated, recentEmails, false, s.contactBlockRule(r.Context(), mailboxID, updated)), "Contacts")
 }
 
 func (s *Server) handleContactDelete(w http.ResponseWriter, r *http.Request) {
@@ -293,7 +293,8 @@ func (s *Server) handleContactDelete(w http.ResponseWriter, r *http.Request) {
 
 	contacts, _ := s.DB.ListContacts(r.Context(), mailboxID)
 	mailboxes, _ := s.DB.GetMailboxesByUserID(r.Context(), user.ID)
-	templates.ContactsPage(mailboxID, mailboxName(mailboxes, mailboxID), contacts, nil, nil, false, nil).Render(r.Context(), w)
+	w.Header().Set("HX-Trigger", `{"showToast":"Contact deleted"}`)
+	s.render(w, r, user, mailboxes, mailboxID, "contacts", templates.ContactsPage(mailboxID, mailboxName(mailboxes, mailboxID), contacts, nil, nil, false, nil), "Contacts")
 }
 
 func (s *Server) handleContactToggleFavorite(w http.ResponseWriter, r *http.Request) {
@@ -323,7 +324,7 @@ func (s *Server) handleContactToggleFavorite(w http.ResponseWriter, r *http.Requ
 		recentEmails, _ = s.DB.SearchEmails(r.Context(), mailboxID, user.ID, db.EmailFilter{Participant: updated.Email}, 3, nil, nil)
 	}
 	mailboxes, _ := s.DB.GetMailboxesByUserID(r.Context(), user.ID)
-	templates.ContactsPage(mailboxID, mailboxName(mailboxes, mailboxID), contacts, updated, recentEmails, false, s.contactBlockRule(r.Context(), mailboxID, updated)).Render(r.Context(), w)
+	s.render(w, r, user, mailboxes, mailboxID, "contacts", templates.ContactsPage(mailboxID, mailboxName(mailboxes, mailboxID), contacts, updated, recentEmails, false, s.contactBlockRule(r.Context(), mailboxID, updated)), "Contacts")
 }
 
 func (s *Server) handleContactToggleBlock(w http.ResponseWriter, r *http.Request) {
@@ -366,7 +367,7 @@ func (s *Server) handleContactToggleBlock(w http.ResponseWriter, r *http.Request
 	recentEmails, _ := s.DB.SearchEmails(r.Context(), mailboxID, user.ID, db.EmailFilter{Participant: contact.Email}, 3, nil, nil)
 	mailboxes, _ := s.DB.GetMailboxesByUserID(r.Context(), user.ID)
 	newRule, _ := s.DB.IsBlockedByMailboxRules(r.Context(), mailboxID, contact.Email)
-	templates.ContactsPage(mailboxID, mailboxName(mailboxes, mailboxID), contacts, contact, recentEmails, false, newRule).Render(r.Context(), w)
+	s.render(w, r, user, mailboxes, mailboxID, "contacts", templates.ContactsPage(mailboxID, mailboxName(mailboxes, mailboxID), contacts, contact, recentEmails, false, newRule), "Contacts")
 }
 
 func (s *Server) handleAddContactFromEmail(w http.ResponseWriter, r *http.Request) {

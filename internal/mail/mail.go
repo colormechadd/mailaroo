@@ -370,6 +370,7 @@ func (s *Service) FetchBody(ctx context.Context, email *models.Email) (htmlConte
 			if s.signURL != nil {
 				htmlContent = rewriteForPrivacy(htmlContent, s.signURL)
 			}
+			htmlContent = rewriteLinksForDisplay(htmlContent)
 		}
 		if ct == "text/plain" && plainContent == "" {
 			b, _ := io.ReadAll(p.Body)
