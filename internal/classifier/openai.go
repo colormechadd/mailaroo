@@ -152,12 +152,5 @@ func (o *openAIProvider) Classify(ctx context.Context, input ClassifyInput) (Cat
 		return "", fmt.Errorf("classifier: no choices in response")
 	}
 
-	category := strings.TrimSpace(chatResp.Choices[0].Message.Content)
-	for _, c := range categories {
-		if strings.EqualFold(category, c) {
-			return Category(c), nil
-		}
-	}
-
-	return "", fmt.Errorf("classifier: unrecognized category: %s", category)
+	return parseCategoryResponse(chatResp.Choices[0].Message.Content)
 }

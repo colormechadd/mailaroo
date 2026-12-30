@@ -3,6 +3,7 @@ package classifier
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -145,5 +146,56 @@ func TestTruncateUTF8(t *testing.T) {
 	}
 	if len(gotCJK) != 4095 {
 		t.Errorf("expected 4095 bytes (1365 * 3) for CJK string, got %d", len(gotCJK))
+	}
+}
+
+func TestParseCategoryResponse(t *testing.T) {
+	validCases := []struct {
+		raw  string
+		want Category
+	}{
+		{"personal", Personal},
+		{"  NEWSLETTER  ", Newsletter},
+		{"needs_response.", NeedsResponse},
+		{"`transactional`", Transactional},
+		{"**marketing**", Marketing},
+		{"_notification_", Notification},
+		{`"spam"`, Spam},
+	}
+
+	for _, tc := range validCases {
+		got, err := parseCategoryResponse(tc.raw)
+		if err != nil {
+			t.Errorf("parseCategoryResponse(%q) returned unexpected error: %v", tc.raw, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("parseCategoryResponse(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+
+	unrecCases := []struct {
+		raw     string
+		wantRaw string
+	}{
+		{"none", "none"},
+		{"  other  ", "other"},
+		{"", ""},
+		{"   ", ""},
+	}
+
+	for _, tc := range unrecCases {
+		got, err := parseCategoryResponse(tc.raw)
+		if got != "" {
+			t.Errorf("parseCategoryResponse(%q) = %q, want empty", tc.raw, got)
+		}
+		var unrec *UnrecognizedCategoryError
+		if !errors.As(err, &unrec) {
+			t.Errorf("parseCategoryResponse(%q) error = %T (%v), want *UnrecognizedCategoryError", tc.raw, err, err)
+			continue
+		}
+		if unrec.Raw != tc.wantRaw {
+			t.Errorf("parseCategoryResponse(%q) raw = %q, want %q", tc.raw, unrec.Raw, tc.wantRaw)
+		}
 	}
 }

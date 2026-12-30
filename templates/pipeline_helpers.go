@@ -70,6 +70,7 @@ type pipelineSummary struct {
 	Passed          int
 	Quarantined     int
 	Failed          int
+	Neutral         int
 	Skipped         int
 	TotalDurationMS int
 }
@@ -86,7 +87,9 @@ func summarizePipelineSteps(steps []models.IngestionStep) pipelineSummary {
 			s.Quarantined++
 		case "fail", "error":
 			s.Failed++
-		case "skipped", "none", "neutral":
+		case "neutral", "none":
+			s.Neutral++
+		case "skipped":
 			s.Skipped++
 		}
 	}
@@ -467,8 +470,10 @@ func parseFinalizeDetails(raw json.RawMessage) finalizeDetails {
 }
 
 type classifyDetails struct {
-	Category string `json:"category"`
-	Error    string `json:"error"`
+	Category    string `json:"category"`
+	RawResponse string `json:"raw_response"`
+	Reason      string `json:"reason"`
+	Error       string `json:"error"`
 }
 
 func parseClassifyDetails(raw json.RawMessage) classifyDetails {

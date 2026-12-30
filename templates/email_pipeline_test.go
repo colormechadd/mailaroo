@@ -266,3 +266,69 @@ func TestEmailPipeline_HandlesMalformedAndNullDetails(t *testing.T) {
 	assert.Contains(t, html, "2 tracking pixel(s) detected:")
 	assert.Contains(t, html, "Final status applied.")
 }
+
+func TestEmailPipeline_ClassifyStates(t *testing.T) {
+	email := &models.Email{
+		ID:          uuid.Must(uuid.NewV7()),
+		Subject:     "Classify States",
+		FromAddress: "test@example.com",
+		Status:      models.StatusInbox,
+	}
+
+	t.Run("neutral with raw response shows uncategorized not skipped", func(t *testing.T) {
+		steps := []models.IngestionStep{
+			{
+				StepName:   "classify_email",
+				Status:     "neutral",
+				DurationMS: 420,
+				Details:    json.RawMessage(`{"category":"","raw_response":"none"}`),
+			},
+		}
+		html := renderEmailPipeline(t, email, steps)
+		assert.Contains(t, html, "No category assigned")
+		assert.Contains(t, html, "Model response:")
+		assert.Contains(t, html, "none")
+		assert.Contains(t, html, "Neutral")
+		assert.NotContains(t, html, "Skipped — AI classifier")
+	})
+
+	t.Run("neutral with empty response reason", func(t *testing.T) {
+		steps := []models.IngestionStep{
+			{
+				StepName:   "classify_email",
+				Status:     "neutral",
+				DurationMS: 310,
+				Details:    json.RawMessage(`{"category":"","reason":"empty_response"}`),
+			},
+		}
+		html := renderEmailPipeline(t, email, steps)
+		assert.Contains(t, html, "No category assigned")
+		assert.Contains(t, html, "Model returned an empty response.")
+		assert.NotContains(t, html, "Skipped — AI classifier")
+	})
+
+	t.Run("neutral with classifier provider error shows warning banner", func(t *testing.T) {
+		steps := []models.IngestionStep{
+			{
+				StepName:   "classify_email",
+				Status:     "neutral",
+				DurationMS: 500,
+				Details:    json.RawMessage(`{"error":"classifier: api error (status 429)"}`),
+			},
+		}
+		html := renderEmailPipeline(t, email, steps)
+		assert.Contains(t, html, "AI classifier failed (no category assigned): classifier: api error (status 429)")
+		assert.NotContains(t, html, "Skipped — AI classifier")
+	})
+
+	t.Run("skipped when disabled", func(t *testing.T) {
+		steps := []models.IngestionStep{
+			{
+				StepName: "classify_email",
+				Status:   "skipped",
+			},
+		}
+		html := renderEmailPipeline(t, email, steps)
+		assert.Contains(t, html, "Skipped — AI classifier is disabled.")
+	})
+}

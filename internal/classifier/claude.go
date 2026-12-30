@@ -125,12 +125,5 @@ func (c *claudeProvider) Classify(ctx context.Context, input ClassifyInput) (Cat
 		return "", fmt.Errorf("classifier: no content in response")
 	}
 
-	category := strings.TrimSpace(claudeResp.Content[0].Text)
-	for _, c := range categories {
-		if strings.EqualFold(category, c) {
-			return Category(c), nil
-		}
-	}
-
-	return "", fmt.Errorf("classifier: unrecognized category: %s", category)
+	return parseCategoryResponse(claudeResp.Content[0].Text)
 }

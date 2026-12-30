@@ -3,6 +3,7 @@ package classifier
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/colormechadd/mailaroo/internal/config"
 	"github.com/colormechadd/mailaroo/pkg/models"
@@ -19,6 +20,37 @@ const (
 	Notification  = models.CategoryNotification
 	Spam          = models.CategorySpam
 )
+
+var validCategories = []Category{
+	NeedsResponse,
+	Personal,
+	Marketing,
+	Newsletter,
+	Transactional,
+	Notification,
+	Spam,
+}
+
+// UnrecognizedCategoryError is returned when the model responds with text that
+// does not match any valid category (including "none" or empty output).
+type UnrecognizedCategoryError struct {
+	Raw string
+}
+
+func (e *UnrecognizedCategoryError) Error() string {
+	return fmt.Sprintf("classifier: unrecognized category: %s", e.Raw)
+}
+
+func parseCategoryResponse(raw string) (Category, error) {
+	trimmed := strings.TrimSpace(raw)
+	cleaned := strings.Trim(trimmed, "\"'`*._ \t\r\n")
+	for _, c := range validCategories {
+		if strings.EqualFold(cleaned, string(c)) {
+			return c, nil
+		}
+	}
+	return "", &UnrecognizedCategoryError{Raw: trimmed}
+}
 
 type ClassifyInput struct {
 	From    string
