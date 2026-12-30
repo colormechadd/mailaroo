@@ -162,15 +162,21 @@ func TestStripTrackingPixels_ReturnsNoneWhenClean(t *testing.T) {
 }
 
 func TestRewriteLinksForDisplay(t *testing.T) {
-	input := `<p><a href="https://example.com">External</a> <a href="#top">Anchor</a> <a href="mailto:a@b.com">Mail</a></p>`
+	input := `<p><a href="https://example.com">External</a> <a href="https://example.com#sec">ExtHash</a> <a href="#top">Anchor</a> <a href="#sec1" target="_blank" rel="noopener noreferrer">AnchorWithTarget</a> <a href="mailto:a@b.com">Mail</a></p>`
 	got := rewriteLinksForDisplay(input)
 	if !strings.Contains(got, `href="https://example.com" target="_blank" rel="noopener noreferrer"`) {
 		t.Errorf("expected external link to get target=_blank and rel=noopener noreferrer, got: %s", got)
+	}
+	if !strings.Contains(got, `href="https://example.com#sec" target="_blank" rel="noopener noreferrer"`) {
+		t.Errorf("expected external hash link to get target=_blank and rel=noopener noreferrer, got: %s", got)
 	}
 	if !strings.Contains(got, `href="mailto:a@b.com" target="_blank" rel="noopener noreferrer"`) {
 		t.Errorf("expected mailto link to get target=_blank and rel=noopener noreferrer, got: %s", got)
 	}
 	if strings.Contains(got, `href="#top" target="_blank"`) {
 		t.Errorf("anchor link should not get target=_blank, got: %s", got)
+	}
+	if !strings.Contains(got, `<a href="#sec1">AnchorWithTarget</a>`) {
+		t.Errorf("expected target and rel to be stripped from fragment link, got: %s", got)
 	}
 }

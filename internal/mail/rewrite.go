@@ -213,7 +213,8 @@ func isExternalHTTP(s string) bool {
 }
 
 // rewriteLinksForDisplay ensures all non-anchor <a> links open safely in a new
-// tab with target="_blank" and rel="noopener noreferrer".
+// tab with target="_blank" and rel="noopener noreferrer", and strips any
+// target/rel attributes from in-page fragment (#...) links.
 func rewriteLinksForDisplay(body string) string {
 	doc, err := html.Parse(strings.NewReader(body))
 	if err != nil {
@@ -242,11 +243,26 @@ func rewriteAnchorNode(n *html.Node) {
 			break
 		}
 	}
-	if href == "" || strings.HasPrefix(href, "#") {
+	if href == "" {
+		return
+	}
+	if strings.HasPrefix(href, "#") {
+		removeAttr(n, "target")
+		removeAttr(n, "rel")
 		return
 	}
 	setAttr(n, "target", "_blank")
 	setAttr(n, "rel", "noopener noreferrer")
+}
+
+func removeAttr(n *html.Node, key string) {
+	dst := n.Attr[:0]
+	for _, a := range n.Attr {
+		if a.Key != key {
+			dst = append(dst, a)
+		}
+	}
+	n.Attr = dst
 }
 
 func setAttr(n *html.Node, key, val string) {

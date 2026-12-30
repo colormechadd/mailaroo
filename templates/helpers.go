@@ -1,6 +1,7 @@
 package templates
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/colormechadd/mailaroo/pkg/models"
 	"github.com/google/uuid"
+	"golang.org/x/net/html"
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
 )
@@ -250,10 +252,129 @@ func safeCSSForStyleTag(css string) string {
 	return closingStyleRe.ReplaceAllString(css, `<\/style`)
 }
 
+const iframeTopAnchorID = "mailaroo-email-top"
+
+// rewriteIframeFragmentLinks rewrites in-page fragment links (<a href="#...">)
+// for rendering inside an <iframe srcdoc> document that has <base target="_blank">.
+//
+// In an <iframe srcdoc>, the document URL is "about:srcdoc" while the fallback
+// base URL is the parent page's URL (needed so root-relative /proxy/image URLs
+// resolve). A bare href="#foo" would therefore resolve against the parent URL
+// instead of about:srcdoc, and <base target="_blank"> would open it in a new
+// tab. Prefixing with "about:srcdoc" and setting target="_self" triggers native
+// same-document fragment scrolling without needing allow-scripts.
+func rewriteIframeFragmentLinks(body string) string {
+	if !strings.Contains(body, "#") {
+		return body
+	}
+	doc, err := html.Parse(strings.NewReader(body))
+	if err != nil {
+		return body
+	}
+
+	var (
+		fragmentLinks []*html.Node
+		hasTopTarget  bool
+		bodyNode      *html.Node
+	)
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			if n.Data == "body" && bodyNode == nil {
+				bodyNode = n
+			}
+			for _, a := range n.Attr {
+				if a.Key == "id" && strings.EqualFold(strings.TrimSpace(a.Val), "top") {
+					hasTopTarget = true
+				}
+				if n.Data == "a" && a.Key == "name" && strings.EqualFold(strings.TrimSpace(a.Val), "top") {
+					hasTopTarget = true
+				}
+			}
+			if n.Data == "a" {
+				for _, a := range n.Attr {
+					if a.Key == "href" {
+						if strings.HasPrefix(strings.TrimSpace(a.Val), "#") {
+							fragmentLinks = append(fragmentLinks, n)
+						}
+						break
+					}
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+
+	if len(fragmentLinks) == 0 {
+		return body
+	}
+
+	needTopAnchor := false
+	for _, a := range fragmentLinks {
+		var href string
+		for _, attr := range a.Attr {
+			if attr.Key == "href" {
+				href = strings.TrimSpace(attr.Val)
+				break
+			}
+		}
+		if href == "#" || (strings.EqualFold(href, "#top") && !hasTopTarget) {
+			href = "#" + iframeTopAnchorID
+			needTopAnchor = true
+		}
+		setHTMLAttr(a, "href", "about:srcdoc"+href)
+		setHTMLAttr(a, "target", "_self")
+		removeHTMLAttr(a, "rel")
+	}
+
+	if needTopAnchor && bodyNode != nil {
+		topAnchor := &html.Node{
+			Type: html.ElementNode,
+			Data: "div",
+			Attr: []html.Attribute{
+				{Key: "id", Val: iframeTopAnchorID},
+				{Key: "style", Val: "scroll-margin-top:20px"},
+			},
+		}
+		bodyNode.InsertBefore(topAnchor, bodyNode.FirstChild)
+	}
+
+	var buf bytes.Buffer
+	if err := html.Render(&buf, doc); err != nil {
+		return body
+	}
+	return buf.String()
+}
+
+func setHTMLAttr(n *html.Node, key, val string) {
+	for i := range n.Attr {
+		if n.Attr[i].Key == key {
+			n.Attr[i].Val = val
+			return
+		}
+	}
+	n.Attr = append(n.Attr, html.Attribute{Key: key, Val: val})
+}
+
+func removeHTMLAttr(n *html.Node, key string) {
+	dst := n.Attr[:0]
+	for _, a := range n.Attr {
+		if a.Key != key {
+			dst = append(dst, a)
+		}
+	}
+	n.Attr = dst
+}
+
 // buildEmailIframeDoc builds an isolated HTML document for rendering inside a
 // sandboxed <iframe srcdoc>. Email styles, IDs, and custom CSS stay completely
 // isolated from the main Mailaroo UI.
 func buildEmailIframeDoc(htmlBody, userCSS, contactCSS string) string {
+	htmlBody = rewriteIframeFragmentLinks(htmlBody)
+
 	var head strings.Builder
 	head.WriteString(`<meta charset="UTF-8">`)
 	head.WriteString(`<base target="_blank">`)
@@ -305,7 +426,11 @@ pre {
 
 	lower := strings.ToLower(htmlBody)
 	if idx := strings.Index(lower, "</head>"); idx >= 0 {
-		return "<!DOCTYPE html>" + htmlBody[:idx] + head.String() + htmlBody[idx:]
+		doctype := "<!DOCTYPE html>"
+		if strings.HasPrefix(strings.TrimSpace(lower), "<!doctype") {
+			doctype = ""
+		}
+		return doctype + htmlBody[:idx] + head.String() + htmlBody[idx:]
 	}
 	return "<!DOCTYPE html><html><head>" + head.String() + "</head><body>" + htmlBody + "</body></html>"
 }
