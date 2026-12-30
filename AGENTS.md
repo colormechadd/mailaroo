@@ -65,7 +65,7 @@ When working deeply in these subsystems, read the local `AGENTS.md` first:
 | `internal/outbound/` | Outbound delivery worker (`queue.go`, polls every 10s with exponential backoff), MX/smarthost MTA (`mta.go`), AES-GCM encrypted DKIM keygen & signing (`dkim.go`, `keygen.go`). |
 | `internal/storage/` | `Storage` interface with `local`, `s3`, and `gcs` implementations. |
 | `internal/filterengine/` | Pure-Go mailbox filter rule evaluator (`Match` / `MatchAll` over `from`, `to`, `subject`, `body`, `has_attachment`). |
-| `internal/classifier/` | Optional async LLM email categorizer (`openai`, `deepseek`, `gemini`, `claude`) producing `models.Category`. |
+| `internal/classifier/` | Optional async AI email categorizer (`openai`, `deepseek`, `gemini`, `claude`, `jev`) producing `models.Category`. |
 | `internal/rspamd/` | HTTP/Unix-socket client for rspamd (`/checkv2`, `/learnspam`, `/learnham`); `NewClient("")` returns `nil`. |
 | `internal/dns/` | Admin domain verification helpers (MX, recursive SPF authorization, DKIM TXT checks). |
 | `internal/proxy/` | HKDF-SHA256 key derivation (from CSRF key) and HMAC-SHA256 signing/verification for `/proxy/image`. |

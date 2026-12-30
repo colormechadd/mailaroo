@@ -80,7 +80,7 @@ MAILAROO stores raw email blobs and attachments outside PostgreSQL using a plugg
 
 ## AI Email Classification (Optional)
 
-Set `MAILAROO_CLASSIFIER_TYPE` to `openai`, `deepseek`, `gemini`, or `claude` along with `MAILAROO_CLASSIFIER_API_KEY` (and optional `MAILAROO_CLASSIFIER_MODEL` / `MAILAROO_CLASSIFIER_URL`) to asynchronously classify inbound emails into categories after delivery.
+Set `MAILAROO_CLASSIFIER_TYPE` to `openai`, `deepseek`, `gemini`, `claude`, or `jev` along with `MAILAROO_CLASSIFIER_API_KEY` (and optional `MAILAROO_CLASSIFIER_MODEL` / `MAILAROO_CLASSIFIER_URL`) to asynchronously classify inbound emails into categories after delivery.
 
 ## Bootstrapping from YAML
 

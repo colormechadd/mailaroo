@@ -708,11 +708,16 @@ templ pipelineStepClassify(step models.IngestionStep) {
 			}
 		</div>
 	} else {
-		<div class="flex items-center gap-2.5 text-xs text-gray-600">
+		<div class="flex flex-wrap items-center gap-2.5 text-xs text-gray-600">
 			<span>Assigned category</span>
 			<span class={ "px-2.5 py-0.5 rounded-full text-xs font-semibold", color }>
 				{ label }
 			</span>
+			if d.Confidence != nil {
+				<span class="text-[11px] text-gray-500 font-mono">
+					{ fmt.Sprintf("%.0f%% confidence", *d.Confidence*100) }
+				</span>
+			}
 		</div>
 	}
 }

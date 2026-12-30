@@ -167,4 +167,52 @@ func TestClassifyEmail(t *testing.T) {
 		assert.ErrorIs(t, err, dbErr)
 		assert.Equal(t, StatusError, status)
 	})
+
+	t.Run("pass records confidence and probabilities for detailed classifiers", func(t *testing.T) {
+		mockDB := new(MockDB)
+		emailID := uuid.Must(uuid.NewV7())
+		conf := 0.91
+		probs := map[string]float64{"transactional": 0.94, "notification": 0.06}
+
+		detailedCls := &stubDetailedClassifier{
+			res: &classifier.ClassificationResult{
+				Category:      classifier.Transactional,
+				Confidence:    &conf,
+				Probabilities: probs,
+			},
+		}
+		mockDB.On("SetEmailCategory", mock.Anything, emailID, classifier.Transactional).Return(nil).Once()
+
+		p := &Pipeline{db: mockDB, classifier: detailedCls}
+		ictx := &IngestionContext{
+			EmailID:    emailID,
+			RawMessage: []byte("Subject: Receipt\r\n\r\nOrder confirmed"),
+		}
+
+		status, details, err := ClassifyEmail(ctx, p, ictx)
+		require.NoError(t, err)
+		assert.Equal(t, StatusPass, status)
+		assert.Equal(t, map[string]any{
+			"category":      classifier.Transactional,
+			"confidence":    0.91,
+			"probabilities": probs,
+		}, details)
+		mockDB.AssertExpectations(t)
+	})
+}
+
+type stubDetailedClassifier struct {
+	res *classifier.ClassificationResult
+	err error
+}
+
+func (s *stubDetailedClassifier) Classify(ctx context.Context, input classifier.ClassifyInput) (classifier.Category, error) {
+	if s.err != nil {
+		return "", s.err
+	}
+	return s.res.Category, nil
+}
+
+func (s *stubDetailedClassifier) ClassifyDetailed(ctx context.Context, input classifier.ClassifyInput) (*classifier.ClassificationResult, error) {
+	return s.res, s.err
 }

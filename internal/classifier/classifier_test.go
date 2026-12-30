@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/colormechadd/mailaroo/internal/config"
 )
 
 func TestNewOpenAI_PreservesDisableThinking(t *testing.T) {
@@ -198,4 +200,152 @@ func TestParseCategoryResponse(t *testing.T) {
 			t.Errorf("parseCategoryResponse(%q) raw = %q, want %q", tc.raw, unrec.Raw, tc.wantRaw)
 		}
 	}
+}
+
+func TestJevClassifier(t *testing.T) {
+	t.Run("sends systemone choice request and parses category with confidence", func(t *testing.T) {
+		var gotPath string
+		var gotAuth string
+		var gotReq jevRequest
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotPath = r.URL.Path
+			gotAuth = r.Header.Get("Authorization")
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Fatalf("read body: %v", err)
+			}
+			if err := json.Unmarshal(body, &gotReq); err != nil {
+				t.Fatalf("unmarshal body: %v", err)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"model": "jev-1.16.0",
+				"answers": {
+					"category": {
+						"type": "choice",
+						"choice": "transactional",
+						"confidence": 0.92,
+						"probabilities": {"transactional": 0.94, "notification": 0.04}
+					}
+				}
+			}`))
+		}))
+		defer srv.Close()
+
+		c := NewJev(JevConfig{
+			APIKey: "jev-secret",
+			URL:    srv.URL + "/v1",
+		})
+		dc, ok := c.(DetailedClassifier)
+		if !ok {
+			t.Fatal("expected Jev classifier to implement DetailedClassifier")
+		}
+
+		res, err := dc.ClassifyDetailed(context.Background(), ClassifyInput{
+			From:    "orders@shop.example",
+			To:      "me@example.com",
+			Subject: "Your receipt",
+			Body:    "Thanks for your order #1234.",
+		})
+		if err != nil {
+			t.Fatalf("ClassifyDetailed failed: %v", err)
+		}
+		if gotPath != "/v1/systemone" {
+			t.Errorf("expected path /v1/systemone, got %q", gotPath)
+		}
+		if gotAuth != "Bearer jev-secret" {
+			t.Errorf("expected Bearer auth header, got %q", gotAuth)
+		}
+		if gotReq.Model != defaultJevModel {
+			t.Errorf("expected default model %q, got %q", defaultJevModel, gotReq.Model)
+		}
+		q, exists := gotReq.Questions["category"]
+		if !exists {
+			t.Fatalf("expected 'category' question in request, got %+v", gotReq.Questions)
+		}
+		if q.Type != "choice" {
+			t.Errorf("expected question type 'choice', got %q", q.Type)
+		}
+		if len(q.Criteria) != len(validCategories) {
+			t.Errorf("expected %d criteria entries, got %d", len(validCategories), len(q.Criteria))
+		}
+		if res.Category != Transactional {
+			t.Errorf("expected category transactional, got %q", res.Category)
+		}
+		if res.Confidence == nil || *res.Confidence != 0.92 {
+			t.Errorf("expected confidence 0.92, got %v", res.Confidence)
+		}
+		if res.Probabilities["transactional"] != 0.94 {
+			t.Errorf("expected transactional probability 0.94, got %v", res.Probabilities)
+		}
+	})
+
+	t.Run("does not duplicate /systemone suffix when URL already includes it", func(t *testing.T) {
+		var gotPath string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotPath = r.URL.Path
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"answers":{"category":{"type":"choice","choice":"newsletter"}}}`))
+		}))
+		defer srv.Close()
+
+		c := NewJev(JevConfig{
+			URL:   srv.URL + "/v1/systemone",
+			Model: "jev-1.16.0",
+		})
+		cat, err := c.Classify(context.Background(), ClassifyInput{Subject: "Weekly digest"})
+		if err != nil {
+			t.Fatalf("Classify failed: %v", err)
+		}
+		if gotPath != "/v1/systemone" {
+			t.Errorf("expected path /v1/systemone, got %q", gotPath)
+		}
+		if cat != Newsletter {
+			t.Errorf("expected newsletter, got %q", cat)
+		}
+	})
+
+	t.Run("returns error on non-200 status and missing answer", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		}))
+		defer srv.Close()
+
+		c := NewJev(JevConfig{URL: srv.URL})
+		if _, err := c.Classify(context.Background(), ClassifyInput{Subject: "Hi"}); err == nil {
+			t.Fatal("expected error for 401 response")
+		}
+
+		srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"answers":{}}`))
+		}))
+		defer srv2.Close()
+
+		c2 := NewJev(JevConfig{URL: srv2.URL})
+		if _, err := c2.Classify(context.Background(), ClassifyInput{Subject: "Hi"}); err == nil {
+			t.Fatal("expected error when category answer is missing")
+		}
+	})
+
+	t.Run("configures timeout and factory wiring", func(t *testing.T) {
+		jp, ok := NewJev(JevConfig{}).(*jevProvider)
+		if !ok {
+			t.Fatal("expected *jevProvider")
+		}
+		if jp.client.Timeout != 15*time.Second {
+			t.Errorf("expected Jev client timeout 15s, got %v", jp.client.Timeout)
+		}
+		if jp.config.URL != defaultJevURL {
+			t.Errorf("expected default URL %q, got %q", defaultJevURL, jp.config.URL)
+		}
+
+		c, err := New(config.ClassifierConfig{Type: "jev", APIKey: "k"})
+		if err != nil {
+			t.Fatalf("New(jev) returned error: %v", err)
+		}
+		if _, ok := c.(*jevProvider); !ok {
+			t.Fatalf("expected *jevProvider from New(jev), got %T", c)
+		}
+	})
 }

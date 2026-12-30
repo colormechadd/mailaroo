@@ -492,7 +492,7 @@ func BindFlags(fs *pflag.FlagSet) {
 	fs.String("gcs-storage-prefix", "", "GCS storage prefix")
 	viper.BindPFlag("GCS_STORAGE.PREFIX", fs.Lookup("gcs-storage-prefix"))
 
-	fs.String("classifier-type", "", "Email classifier provider (openai, deepseek, gemini, claude)")
+	fs.String("classifier-type", "", "Email classifier provider (openai, deepseek, gemini, claude, jev)")
 	viper.BindPFlag("CLASSIFIER.TYPE", fs.Lookup("classifier-type"))
 
 	fs.String("classifier-api-key", "", "API key for email classifier provider")

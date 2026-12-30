@@ -111,6 +111,8 @@ func (s *Server) buildAdminConfigView() templates.AdminConfigView {
 		classifierLabel = "Gemini (Google)"
 	case "deepseek":
 		classifierLabel = "DeepSeek"
+	case "jev":
+		classifierLabel = "Jev (TypeSafe AI)"
 	default:
 		if classifierType != "" {
 			classifierLabel = classifierType
@@ -276,6 +278,12 @@ func (s *Server) buildAdminConfigView() templates.AdminConfigView {
 					Value:       "deepseek",
 					Description: "Async inbox categorization using DeepSeek (default: deepseek-chat).",
 					Active:      classifierType == "deepseek",
+				},
+				{
+					Label:       "Jev",
+					Value:       "jev",
+					Description: "Async inbox categorization using a Jev / System One decision model (default: jev-latest).",
+					Active:      classifierType == "jev",
 				},
 			},
 		},
@@ -516,19 +524,19 @@ func (s *Server) buildAdminConfigView() templates.AdminConfigView {
 					Label:   "Classifier Provider",
 					EnvVar:  "MAILAROO_CLASSIFIER_TYPE",
 					Value:   fallbackEmpty(classifierType, "(disabled)"),
-					Options: "Default: (empty, disabled) · Options: openai, deepseek, gemini, claude",
+					Options: "Default: (empty, disabled) · Options: openai, deepseek, gemini, claude, jev",
 				},
 				{
 					Label:   "Classifier Model",
 					EnvVar:  "MAILAROO_CLASSIFIER_MODEL",
 					Value:   fallbackEmpty(cfg.Classifier.Model, "(provider default)"),
-					Options: "Defaults: gpt-4o-mini (openai), deepseek-chat (deepseek), gemini-2.0-flash (gemini), claude-sonnet-4-20250514 (claude)",
+					Options: "Defaults: gpt-4o-mini (openai), deepseek-chat (deepseek), gemini-2.0-flash (gemini), claude-sonnet-4-20250514 (claude), jev-latest (jev)",
 				},
 				{
 					Label:   "Classifier API Base URL",
 					EnvVar:  "MAILAROO_CLASSIFIER_URL",
 					Value:   fallbackEmpty(cfg.Classifier.URL, "(provider default)"),
-					Options: "Optional override for self-hosted or OpenAI-compatible endpoints",
+					Options: "Optional override for self-hosted, OpenAI-compatible, or Jev-compatible endpoints",
 				},
 				secretRow("Classifier API Key", "MAILAROO_CLASSIFIER_API_KEY", strings.TrimSpace(cfg.Classifier.APIKey) != "", "Configured", "Not set", "Required when MAILAROO_CLASSIFIER_TYPE is set"),
 				{

@@ -28,7 +28,23 @@ func ClassifyEmail(ctx context.Context, p *Pipeline, ictx *IngestionContext) (St
 	classifyCtx, cancel := context.WithTimeout(ctx, classifyTimeout)
 	defer cancel()
 
-	category, err := p.classifier.Classify(classifyCtx, input)
+	var (
+		category      classifier.Category
+		confidence    *float64
+		probabilities map[string]float64
+		err           error
+	)
+	if detailed, ok := p.classifier.(classifier.DetailedClassifier); ok {
+		var res *classifier.ClassificationResult
+		res, err = detailed.ClassifyDetailed(classifyCtx, input)
+		if err == nil && res != nil {
+			category = res.Category
+			confidence = res.Confidence
+			probabilities = res.Probabilities
+		}
+	} else {
+		category, err = p.classifier.Classify(classifyCtx, input)
+	}
 	if err != nil {
 		var unrec *classifier.UnrecognizedCategoryError
 		if errors.As(err, &unrec) {
@@ -61,7 +77,15 @@ func ClassifyEmail(ctx context.Context, p *Pipeline, ictx *IngestionContext) (St
 
 	ictx.Category = string(category)
 
-	return StatusPass, map[string]any{
+	details := map[string]any{
 		"category": category,
-	}, nil
+	}
+	if confidence != nil {
+		details["confidence"] = *confidence
+	}
+	if len(probabilities) > 0 {
+		details["probabilities"] = probabilities
+	}
+
+	return StatusPass, details, nil
 }

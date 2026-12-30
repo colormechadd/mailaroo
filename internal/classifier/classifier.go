@@ -63,8 +63,22 @@ type Classifier interface {
 	Classify(ctx context.Context, input ClassifyInput) (Category, error)
 }
 
+// ClassificationResult holds the selected category along with optional
+// calibrated confidence metadata from decision models (such as Jev).
+type ClassificationResult struct {
+	Category      Category
+	Confidence    *float64
+	Probabilities map[string]float64
+}
+
+// DetailedClassifier may be implemented by providers that return confidence
+// scores and per-category probability distributions alongside the category.
+type DetailedClassifier interface {
+	ClassifyDetailed(ctx context.Context, input ClassifyInput) (*ClassificationResult, error)
+}
+
 func New(cfg config.ClassifierConfig) (Classifier, error) {
-	switch cfg.Type {
+	switch strings.ToLower(strings.TrimSpace(cfg.Type)) {
 	case "openai":
 		return NewOpenAI(OpenAIConfig{
 			APIKey: cfg.APIKey,
@@ -85,6 +99,12 @@ func New(cfg config.ClassifierConfig) (Classifier, error) {
 		}), nil
 	case "claude":
 		return NewClaude(ClaudeConfig{
+			APIKey: cfg.APIKey,
+			Model:  cfg.Model,
+			URL:    cfg.URL,
+		}), nil
+	case "jev":
+		return NewJev(JevConfig{
 			APIKey: cfg.APIKey,
 			Model:  cfg.Model,
 			URL:    cfg.URL,

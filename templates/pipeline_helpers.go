@@ -470,10 +470,12 @@ func parseFinalizeDetails(raw json.RawMessage) finalizeDetails {
 }
 
 type classifyDetails struct {
-	Category    string `json:"category"`
-	RawResponse string `json:"raw_response"`
-	Reason      string `json:"reason"`
-	Error       string `json:"error"`
+	Category      string             `json:"category"`
+	Confidence    *float64           `json:"confidence"`
+	Probabilities map[string]float64 `json:"probabilities"`
+	RawResponse   string             `json:"raw_response"`
+	Reason        string             `json:"reason"`
+	Error         string             `json:"error"`
 }
 
 func parseClassifyDetails(raw json.RawMessage) classifyDetails {

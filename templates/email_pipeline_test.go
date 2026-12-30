@@ -331,4 +331,18 @@ func TestEmailPipeline_ClassifyStates(t *testing.T) {
 		html := renderEmailPipeline(t, email, steps)
 		assert.Contains(t, html, "Skipped — AI classifier is disabled.")
 	})
+
+	t.Run("pass with confidence shows percentage", func(t *testing.T) {
+		steps := []models.IngestionStep{
+			{
+				StepName:   "classify_email",
+				Status:     "pass",
+				DurationMS: 85,
+				Details:    json.RawMessage(`{"category":"transactional","confidence":0.91,"probabilities":{"transactional":0.94}}`),
+			},
+		}
+		html := renderEmailPipeline(t, email, steps)
+		assert.Contains(t, html, "Transactional")
+		assert.Contains(t, html, "91% confidence")
+	})
 }

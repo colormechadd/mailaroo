@@ -11,7 +11,7 @@ MAILAROO is an all-in-one, self-hosted email platform built in Go. A single bina
   - Sender authentication with SPF, DKIM, and DMARC policy enforcement (`none`, `quarantine`, `reject`).
   - Spam and abuse protection via configurable DNSBL/RBL servers, optional `rspamd` scoring with spam/ham training, per-IP connection rate limiting with automatic IP blocking, optional greylisting, and per-mailbox sender blocklists.
   - Per-mailbox filter rules matching on `from`, `to`, `subject`, `body`, and `has_attachment` to archive, delete, mark read, star, or quarantine messages automatically.
-  - Automatic stripping of common tracking pixels and optional asynchronous AI email categorization (`openai`, `deepseek`, `gemini`, `claude`).
+  - Automatic stripping of common tracking pixels and optional asynchronous AI email categorization (`openai`, `deepseek`, `gemini`, `claude`, `jev`).
 - **Outbound Delivery & SMTP Relay**:
   - Persistent PostgreSQL-backed outbound queue with automatic retries and exponential backoff (`5m`, `30m`, `2h`, `8h`, `24h`).
   - Direct MX delivery or optional smarthost relay, with optional strict outbound `STARTTLS`.
@@ -261,9 +261,9 @@ MAILAROO can be configured using environment variables (prefixed with `MAILAROO_
 
 | Environment Variable | CLI Flag | Default | Description |
 | --- | --- | --- | --- |
-| `MAILAROO_CLASSIFIER_TYPE` | `--classifier-type` | *(empty)* | Optional LLM provider for async inbound email categorization: `openai`, `deepseek`, `gemini`, or `claude`. Leave empty to disable. |
+| `MAILAROO_CLASSIFIER_TYPE` | `--classifier-type` | *(empty)* | Optional AI provider for async inbound email categorization: `openai`, `deepseek`, `gemini`, `claude`, or `jev`. Leave empty to disable. |
 | `MAILAROO_CLASSIFIER_API_KEY` | `--classifier-api-key` | *(empty)* | API key for the configured classifier provider. |
-| `MAILAROO_CLASSIFIER_MODEL` | `--classifier-model` | *(provider default)* | Model name override. Defaults: `gpt-4o-mini` (`openai`), `deepseek-chat` (`deepseek`), `gemini-2.0-flash` (`gemini`), `claude-sonnet-4-20250514` (`claude`). |
+| `MAILAROO_CLASSIFIER_MODEL` | `--classifier-model` | *(provider default)* | Model name override. Defaults: `gpt-4o-mini` (`openai`), `deepseek-chat` (`deepseek`), `gemini-2.0-flash` (`gemini`), `claude-sonnet-4-20250514` (`claude`), `jev-latest` (`jev`). |
 | `MAILAROO_CLASSIFIER_URL` | `--classifier-url` | *(provider default)* | Custom API base URL override for the classifier provider. |
 
 ## Documentation
