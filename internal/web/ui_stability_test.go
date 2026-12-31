@@ -187,3 +187,44 @@ func TestEmailDetailUsesSandboxedIframe(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(appJS), "img.addEventListener")
 }
+
+func TestAutoMailCheckAndSSEWiring(t *testing.T) {
+	user := &models.User{
+		ID:       uuid.New(),
+		Username: "alice",
+		IsActive: true,
+	}
+	mb1 := models.Mailbox{ID: uuid.New(), Name: "Inbox"}
+	mb2 := models.Mailbox{ID: uuid.New(), Name: "Work"}
+	counts := map[uuid.UUID]templates.MailboxCounts{
+		mb1.ID: {Unread: 3, Drafts: 0},
+		mb2.ID: {Unread: 0, Drafts: 0},
+	}
+
+	var buf bytes.Buffer
+	err := templates.Dashboard(
+		user,
+		[]models.Mailbox{mb1, mb2},
+		mb1.ID,
+		"mail",
+		counts,
+		templates.MailboxContent(mb1.ID, "mail", nil, "", false, nil, nil, ""),
+		"test-csrf",
+		"Mail",
+	).Render(context.Background(), &buf)
+	require.NoError(t, err)
+
+	out := buf.String()
+	// htmx-ext-sse requires a child element with hx-trigger="sse:<event>" (or sse-swap)
+	// in order to subscribe to named SSE events and emit htmx:sseMessage.
+	assert.Contains(t, out, `hx-trigger="sse:new-mail"`)
+	// Non-current mailbox with 0 unread must still render its badge slot for live updates.
+	assert.Contains(t, out, `id="badge-`+mb2.ID.String()+`-mail"`)
+	assert.Contains(t, out, `mailaroo:mail-refreshed.window`)
+
+	appJSBytes, err := static.FS.ReadFile("js/app.js")
+	require.NoError(t, err)
+	appJS := string(appJSBytes)
+	assert.Contains(t, appJS, "visibilitychange")
+	assert.Contains(t, appJS, "window.addEventListener('focus'")
+}

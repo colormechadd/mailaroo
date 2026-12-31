@@ -238,6 +238,70 @@
 		}
 	});
 
+	// --- Mail refresh helpers & return-to-window check ---
+	function isMailboxUserBusy(view) {
+		const scroller = document.getElementById('email-list-scroller');
+		const isScrolled = scroller && scroller.scrollTop > 40;
+		const hasSelection = view.querySelector('input[data-email-select]:checked') !== null;
+		const active = document.activeElement;
+		const isTyping = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA');
+		return Boolean(isScrolled || hasSelection || isTyping);
+	}
+
+	function refreshMailboxList(mailboxID) {
+		const listContainer = document.getElementById('email-list-container');
+		if (!listContainer) return;
+		htmx.ajax('GET', window.location.pathname + window.location.search, {
+			target: '#email-list-container',
+			select: '#email-list-container',
+			swap: 'outerHTML'
+		});
+		if (mailboxID) {
+			window.dispatchEvent(new CustomEvent('mailaroo:mail-refreshed', {
+				detail: { mailboxID: mailboxID }
+			}));
+		}
+	}
+
+	function refreshUnreadBadge(mailboxID) {
+		const badge = document.getElementById('badge-' + mailboxID + '-mail');
+		if (!badge) return;
+		htmx.ajax('GET', '/mailbox/' + mailboxID + '/unread-count', {
+			target: badge,
+			swap: 'innerHTML'
+		});
+	}
+
+	let lastReturnCheck = Date.now();
+	function checkMailOnReturn() {
+		if (document.visibilityState === 'hidden') return;
+		const now = Date.now();
+		if (now - lastReturnCheck < 2000) return;
+
+		const view = document.getElementById('mailbox-view');
+		if (!view) return;
+		const filter = view.dataset.filter;
+		if (!filter || filter === 'search' || filter === 'all') return;
+
+		lastReturnCheck = now;
+		if (isMailboxUserBusy(view)) {
+			refreshUnreadBadge(view.dataset.mailboxId);
+			return;
+		}
+		refreshMailboxList(view.dataset.mailboxId);
+	}
+
+	document.addEventListener('visibilitychange', function () {
+		if (document.visibilityState === 'visible') checkMailOnReturn();
+	});
+	window.addEventListener('focus', checkMailOnReturn);
+	document.addEventListener('htmx:afterSettle', function (evt) {
+		const target = evt.detail && evt.detail.target;
+		if (target && (target.id === 'main-content' || target.id === 'email-list-container')) {
+			lastReturnCheck = Date.now();
+		}
+	});
+
 	// --- Scoped SSE handling for new-mail ---
 	document.addEventListener('htmx:sseMessage', function (evt) {
 		if (!evt.detail || evt.detail.type !== 'new-mail') return;
@@ -251,13 +315,7 @@
 		const mailboxID = payload.mailbox_id;
 
 		// 1. Update ONLY the affected mailbox's unread badge
-		const badge = document.getElementById('badge-' + mailboxID + '-mail');
-		if (badge) {
-			htmx.ajax('GET', '/mailbox/' + mailboxID + '/unread-count', {
-				target: badge,
-				swap: 'innerHTML'
-			});
-		}
+		refreshUnreadBadge(mailboxID);
 
 		// 2. If the user is viewing this mailbox's main inbox list, either refresh
 		//    the list quietly (when idle) or show a non-intrusive refresh banner.
@@ -266,27 +324,14 @@
 		if (view.dataset.mailboxId !== mailboxID) return;
 		if (view.dataset.filter !== 'mail') return;
 
-		const scroller = document.getElementById('email-list-scroller');
-		const isScrolled = scroller && scroller.scrollTop > 40;
-		const hasSelection = view.querySelector('input[data-email-select]:checked') !== null;
-		const active = document.activeElement;
-		const isTyping = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA');
-
-		if (isScrolled || hasSelection || isTyping) {
+		if (isMailboxUserBusy(view)) {
 			window.dispatchEvent(new CustomEvent('mailaroo:new-mail-available', {
 				detail: { mailboxID: mailboxID }
 			}));
 			return;
 		}
 
-		const listContainer = document.getElementById('email-list-container');
-		if (listContainer) {
-			htmx.ajax('GET', window.location.pathname + window.location.search, {
-				target: '#email-list-container',
-				select: '#email-list-container',
-				swap: 'outerHTML'
-			});
-		}
+		refreshMailboxList(mailboxID);
 	});
 
 	// Handle explicit unread count refresh triggers (e.g. Refresh button)
@@ -298,13 +343,7 @@
 			if (view) mailboxID = view.dataset.mailboxId;
 		}
 		if (!mailboxID) return;
-		const badge = document.getElementById('badge-' + mailboxID + '-mail');
-		if (badge) {
-			htmx.ajax('GET', '/mailbox/' + mailboxID + '/unread-count', {
-				target: badge,
-				swap: 'innerHTML'
-			});
-		}
+		refreshUnreadBadge(mailboxID);
 	});
 
 	// --- Compose Alpine component (Plain Text / Rich Text / Markdown) ---

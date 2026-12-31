@@ -130,6 +130,7 @@ templ MailboxContent(mailboxID uuid.UUID, filter string, emails []models.Email, 
 		class="flex-1 flex flex-col overflow-hidden"
 		x-data={ fmt.Sprintf("{ newMailAvailable: false, bulkURL: %q }", bulkURL) }
 		@mailaroo:new-mail-available.window="if ($event.detail && $event.detail.mailboxID === $el.dataset.mailboxId) newMailAvailable = true"
+		@mailaroo:mail-refreshed.window="if ($event.detail && $event.detail.mailboxID === $el.dataset.mailboxId) newMailAvailable = false"
 	>
 		<!-- Header -->
 		<header class="h-16 border-b border-gray-100 flex items-center justify-between px-6 bg-white sticky top-0 z-10 flex-shrink-0">

@@ -72,7 +72,7 @@ templ DashboardSidebarNav(mailboxes []models.Mailbox, currentMailboxID uuid.UUID
 							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
 						</svg>
 						<span class="truncate">{ mb.Name }</span>
-						if !isCurrent && mbCounts.Unread > 0 {
+						if !isCurrent {
 							<span id={ "badge-" + mb.ID.String() + "-mail" }>
 								@UnreadCountBadge(mbCounts.Unread)
 							</span>
@@ -148,6 +148,7 @@ templ Dashboard(user *models.User, mailboxes []models.Mailbox, currentMailboxID 
 			 sse-connect="/events"
 			 x-data="{ sidebarOpen: false }"
 		>
+			<div class="hidden" aria-hidden="true" hx-trigger="sse:new-mail"></div>
 			<!-- Mobile overlay backdrop -->
 			<div
 				x-show="sidebarOpen"
