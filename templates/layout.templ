@@ -10,7 +10,7 @@ templ Layout(title string, csrfToken string) {
 			<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 			<title>{ title } - MAILAROO</title>
 			<meta name="csrf-token" content={ csrfToken }/>
-			<meta name="htmx-config" content='{"historyCacheSize": 0, "refreshOnHistoryMiss": true}'/>
+			<meta name="htmx-config" content='{"historyCacheSize": 0, "refreshOnHistoryMiss": true, "allowEval": false, "allowScriptTags": false}'/>
 			<link rel="icon" type="image/png" href={ static.AssetURL("/static/img/favicon.png") }/>
 			<link rel="stylesheet" href={ static.AssetURL("/static/css/output.css") }/>
 			<link rel="stylesheet" href={ static.AssetURL("/static/vendor/trix.css") }/>

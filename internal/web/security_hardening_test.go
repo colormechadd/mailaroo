@@ -16,6 +16,7 @@ import (
 
 	"github.com/colormechadd/mailaroo/internal/config"
 	"github.com/colormechadd/mailaroo/internal/db"
+	"github.com/colormechadd/mailaroo/internal/mail"
 	"github.com/colormechadd/mailaroo/internal/outbound"
 	"github.com/colormechadd/mailaroo/internal/proxy"
 	"github.com/colormechadd/mailaroo/pkg/auth"
@@ -430,4 +431,202 @@ func TestIPRateLimiterIPv6NormalizationAndHubDisconnect(t *testing.T) {
 	hub.DisconnectUser(uid)
 	_, ok := <-ch
 	assert.False(t, ok, "channel should be closed by DisconnectUser")
+}
+
+func TestWebContentSecurityPolicy(t *testing.T) {
+	csrfKey := bytes.Repeat([]byte("p"), 32)
+	proxyKey, err := proxy.DeriveKey(csrfKey)
+	require.NoError(t, err)
+
+	userID := uuid.Must(uuid.NewV7())
+	attID := uuid.Must(uuid.NewV7())
+	sessionToken := "csp-test-session"
+
+	pngBytes := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82")
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(pngBytes)
+	}))
+	defer upstream.Close()
+
+	origTransport := proxyHTTPClient.Transport
+	proxyHTTPClient.Transport = upstream.Client().Transport
+	t.Cleanup(func() { proxyHTTPClient.Transport = origTransport })
+
+	stubDB := &cspTestDB{
+		session: &models.WebmailSession{
+			ID:              uuid.Must(uuid.NewV7()),
+			UserID:          userID,
+			Token:           sessionToken,
+			ExpiresDatetime: time.Now().Add(time.Hour),
+		},
+		user: &models.User{
+			ID:       userID,
+			Username: "alice",
+			IsActive: true,
+		},
+		att: &models.EmailAttachment{
+			ID:          attID,
+			Filename:    "note.txt",
+			ContentType: "text/plain",
+			StorageKey:  "attachments/note.txt",
+		},
+	}
+
+	var cfg config.Config
+	cfg.Web.CSRFAuthKey = base64.StdEncoding.EncodeToString(csrfKey)
+	srv := NewServer(ServerConfig{
+		Config:  cfg,
+		DB:      stubDB,
+		Storage: &stubAttachmentStorage{data: []byte("hello")},
+		Mail:    mail.NewService(nil, nil, "none", nil),
+	})
+	defer srv.Close()
+	routes := srv.Routes()
+
+	t.Run("web routes send full security headers and strict app CSP without script unsafe-inline", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/login", nil)
+		rr := httptest.NewRecorder()
+		routes.ServeHTTP(rr, req)
+
+		require.Equal(t, http.StatusOK, rr.Code)
+		assert.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"))
+		assert.Equal(t, "DENY", rr.Header().Get("X-Frame-Options"))
+		assert.Equal(t, "same-origin", rr.Header().Get("Referrer-Policy"))
+		assert.Equal(t, webPermissionsPolicy, rr.Header().Get("Permissions-Policy"))
+		assert.Equal(t, "same-origin", rr.Header().Get("Cross-Origin-Opener-Policy"))
+		assert.Equal(t, "require-corp", rr.Header().Get("Cross-Origin-Embedder-Policy"))
+		assert.Equal(t, "same-origin", rr.Header().Get("Cross-Origin-Resource-Policy"))
+		assert.Equal(t, "?1", rr.Header().Get("Origin-Agent-Cluster"))
+		assert.Equal(t, "none", rr.Header().Get("X-Permitted-Cross-Domain-Policies"))
+		assert.Equal(t, "off", rr.Header().Get("X-DNS-Prefetch-Control"))
+		assert.Empty(t, rr.Header().Get("Strict-Transport-Security"), "HSTS should not be sent over plain HTTP")
+
+		cspHeaders := rr.Header().Values("Content-Security-Policy")
+		require.Len(t, cspHeaders, 1)
+		csp := cspHeaders[0]
+		assert.Equal(t, webContentSecurityPolicy, csp)
+		assert.Contains(t, csp, "default-src 'self'")
+		assert.Contains(t, csp, "script-src 'self' 'unsafe-eval'")
+		assert.Contains(t, csp, "script-src-attr 'none'")
+		assert.Contains(t, csp, "style-src 'self' 'unsafe-inline'")
+		assert.Contains(t, csp, "img-src 'self' data: blob:")
+		assert.Contains(t, csp, "connect-src 'self'")
+		assert.Contains(t, csp, "object-src 'none'")
+		assert.Contains(t, csp, "media-src 'none'")
+		assert.Contains(t, csp, "frame-src 'none'")
+		assert.Contains(t, csp, "frame-ancestors 'none'")
+		assert.Contains(t, csp, "base-uri 'self'")
+		assert.Contains(t, csp, "form-action 'self'")
+
+		// Ensure script-src never allows 'unsafe-inline'.
+		for _, directive := range strings.Split(csp, ";") {
+			d := strings.TrimSpace(directive)
+			if strings.HasPrefix(d, "script-src ") {
+				assert.NotContains(t, d, "'unsafe-inline'")
+			}
+		}
+
+		// Ensure login page HTML has hardened HTMX config and no inline event handlers.
+		body := rr.Body.String()
+		assert.Contains(t, body, `"allowEval": false`)
+		assert.Contains(t, body, `"allowScriptTags": false`)
+		assert.NotContains(t, body, "onclick=")
+	})
+
+	t.Run("HSTS is sent when secure cookies are enabled", func(t *testing.T) {
+		var tlsCfg config.Config
+		tlsCfg.Web.CSRFAuthKey = base64.StdEncoding.EncodeToString(csrfKey)
+		tlsCfg.Web.TrustProxy = true
+		tlsSrv := NewServer(ServerConfig{Config: tlsCfg, DB: stubDB})
+		defer tlsSrv.Close()
+
+		req := httptest.NewRequest(http.MethodGet, "/login", nil)
+		rr := httptest.NewRecorder()
+		tlsSrv.Routes().ServeHTTP(rr, req)
+
+		require.Equal(t, http.StatusOK, rr.Code)
+		assert.Equal(t, "max-age=31536000; includeSubDomains", rr.Header().Get("Strict-Transport-Security"))
+	})
+
+	t.Run("attachment endpoint overrides middleware CSP with sandbox policy and private no-store cache", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/attachment/"+attID.String(), nil)
+		req.AddCookie(&http.Cookie{Name: "mailaroo_session", Value: sessionToken})
+		rr := httptest.NewRecorder()
+		routes.ServeHTTP(rr, req)
+
+		require.Equal(t, http.StatusOK, rr.Code)
+		assert.Equal(t, []string{"default-src 'none'; sandbox"}, rr.Header().Values("Content-Security-Policy"))
+		assert.Equal(t, "private, no-store", rr.Header().Get("Cache-Control"))
+		assert.Equal(t, "same-origin", rr.Header().Get("Cross-Origin-Resource-Policy"))
+	})
+
+	t.Run("image proxy endpoint overrides middleware CSP with sandbox policy", func(t *testing.T) {
+		signed := proxy.SignURL(proxyKey, upstream.URL+"/pic.png")
+		req := httptest.NewRequest(http.MethodGet, signed, nil)
+		req.AddCookie(&http.Cookie{Name: "mailaroo_session", Value: sessionToken})
+		rr := httptest.NewRecorder()
+		routes.ServeHTTP(rr, req)
+
+		require.Equal(t, http.StatusOK, rr.Code)
+		assert.Equal(t, []string{"default-src 'none'; sandbox"}, rr.Header().Values("Content-Security-Policy"))
+	})
+
+	t.Run("list and draft templates use data-stop-propagation instead of inline onclick", func(t *testing.T) {
+		mbID := uuid.Must(uuid.NewV7())
+		emailID := uuid.Must(uuid.NewV7())
+		contact := &models.Contact{ID: uuid.Must(uuid.NewV7()), Email: "bob@example.com", FirstName: "Bob"}
+		emails := []models.Email{{
+			ID:              emailID,
+			MailboxID:       mbID,
+			FromAddress:     "bob@example.com",
+			Subject:         "Hello",
+			ReceiveDatetime: time.Now(),
+		}}
+		var listBuf bytes.Buffer
+		require.NoError(t, templates.EmailListRows(emails, "mail", "", false, map[string]*models.Contact{"bob@example.com": contact}).Render(context.Background(), &listBuf))
+		listHTML := listBuf.String()
+		assert.NotContains(t, listHTML, "onclick=")
+		assert.Contains(t, listHTML, "data-stop-propagation")
+
+		drafts := []models.Draft{{
+			ID:             uuid.Must(uuid.NewV7()),
+			ToAddress:      "bob@example.com",
+			Subject:        "Draft",
+			UpdateDatetime: time.Now(),
+		}}
+		var draftsBuf bytes.Buffer
+		require.NoError(t, templates.DraftsContent(mbID, drafts).Render(context.Background(), &draftsBuf))
+		draftsHTML := draftsBuf.String()
+		assert.NotContains(t, draftsHTML, "onclick=")
+		assert.Contains(t, draftsHTML, "data-stop-propagation")
+	})
+}
+
+type cspTestDB struct {
+	db.WebDB
+	session *models.WebmailSession
+	user    *models.User
+	att     *models.EmailAttachment
+}
+
+func (s *cspTestDB) GetWebmailSession(_ context.Context, token string) (*models.WebmailSession, error) {
+	if s.session != nil && s.session.Token == token {
+		return s.session, nil
+	}
+	return nil, http.ErrNoCookie
+}
+
+func (s *cspTestDB) GetUserByID(_ context.Context, id uuid.UUID) (*models.User, error) {
+	if s.user != nil && s.user.ID == id {
+		return s.user, nil
+	}
+	return nil, http.ErrNoCookie
+}
+
+func (s *cspTestDB) GetAttachmentByIDForUser(_ context.Context, id, _ uuid.UUID) (*models.EmailAttachment, error) {
+	if s.att != nil && s.att.ID == id {
+		return s.att, nil
+	}
+	return nil, http.ErrNoCookie
 }

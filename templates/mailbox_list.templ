@@ -19,7 +19,7 @@ templ EmailListRows(emails []models.Email, filter string, loadMoreURL string, ha
 			hx-push-url="true"
 			hx-swap="innerHTML"
 		>
-			<div class="flex items-center gap-4 flex-shrink-0" onclick="event.stopPropagation()">
+			<div class="flex items-center gap-4 flex-shrink-0" data-stop-propagation>
 				<input type="checkbox"
 					data-email-select
 					class="h-4 w-4 rounded border-gray-300 text-purple-600 focus:ring-purple-500 cursor-pointer"
@@ -54,7 +54,7 @@ templ EmailListRows(emails []models.Email, filter string, loadMoreURL string, ha
 								hx-get={ "/mailbox/" + email.MailboxID.String() + "/contacts?id=" + rowContact.ID.String() }
 								hx-target="#main-content"
 								hx-push-url="true"
-								onclick="event.stopPropagation()"
+								data-stop-propagation
 								class={ "cursor-pointer hover:underline",
 									templ.KV("font-bold text-gray-700", isSent),
 									templ.KV("font-bold text-gray-900", !isSent && !email.IsRead),
@@ -472,7 +472,7 @@ templ DraftsContent(mailboxID uuid.UUID, drafts []models.Draft) {
 							hx-target="#main-content"
 							hx-swap="innerHTML"
 							hx-confirm="Discard this draft?"
-							onclick="event.stopPropagation()"
+							data-stop-propagation
 							class="text-xs font-medium text-red-400 hover:text-red-600 px-2 py-1 rounded hover:bg-red-50 transition-colors cursor-pointer flex-shrink-0"
 							title="Discard draft"
 						>Discard</button>

@@ -81,6 +81,7 @@ func (s *Server) handleAttachmentDownload(w http.ResponseWriter, r *http.Request
 	s.logger.Debug("serving attachment", "media_type", mediaType, "disposition", disposition)
 	w.Header().Set("Content-Type", mediaType)
 	w.Header().Set("Content-Disposition", disposition)
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	io.Copy(w, bodyReader)

@@ -767,7 +767,19 @@
 		};
 	};
 
+	// --- CSP-safe click propagation guard (replaces inline onclick="event.stopPropagation()") ---
+	function initStopPropagation() {
+		document.querySelectorAll('[data-stop-propagation]').forEach(function (el) {
+			if (el.dataset.stopPropBound === 'true') return;
+			el.dataset.stopPropBound = 'true';
+			el.addEventListener('click', function (evt) {
+				evt.stopPropagation();
+			});
+		});
+	}
+
 	function bootAll() {
+		initStopPropagation();
 		formatLocalTimes();
 		initCSSEditors();
 		initTrixEditors();
@@ -775,5 +787,6 @@
 	}
 
 	document.addEventListener('DOMContentLoaded', bootAll);
+	document.addEventListener('htmx:afterSwap', initStopPropagation);
 	document.addEventListener('htmx:afterSettle', bootAll);
 })();
