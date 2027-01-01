@@ -1,7 +1,6 @@
 package templates
 
 import (
-	"fmt"
 	"net/url"
 	"sort"
 	"time"
@@ -110,14 +109,14 @@ templ EmailListRows(emails []models.Email, filter string, loadMoreURL string, ha
 
 templ MailboxContent(mailboxID uuid.UUID, filter string, emails []models.Email, searchQuery string, hasMore bool, contacts map[string]*models.Contact, categoryCounts map[string]int, currentCategory string) {
 	{{
-		refreshURL := "/mailbox/" + mailboxID.String() + "?filter=" + filter
+		refreshURL := "/mailbox/" + mailboxID.String() + "?filter=" + url.QueryEscape(filter)
 		if currentCategory != "" {
 			refreshURL += "&category=" + url.QueryEscape(currentCategory)
 		}
 		if searchQuery != "" {
 			refreshURL = "/mailbox/" + mailboxID.String() + "/search?q=" + url.QueryEscape(searchQuery)
 		}
-		bulkURL := "/mailbox/" + mailboxID.String() + "/bulk?filter=" + filter
+		bulkURL := "/mailbox/" + mailboxID.String() + "/bulk?filter=" + url.QueryEscape(filter)
 		if currentCategory != "" {
 			bulkURL += "&category=" + url.QueryEscape(currentCategory)
 		}
@@ -127,8 +126,10 @@ templ MailboxContent(mailboxID uuid.UUID, filter string, emails []models.Email, 
 		data-mailbox-id={ mailboxID.String() }
 		data-filter={ filter }
 		data-category={ currentCategory }
+		data-bulk-url={ bulkURL }
 		class="flex-1 flex flex-col overflow-hidden"
-		x-data={ fmt.Sprintf("{ newMailAvailable: false, bulkURL: %q }", bulkURL) }
+		x-data="{ newMailAvailable: false, bulkURL: '' }"
+		x-init="bulkURL = $el.dataset.bulkUrl"
 		@mailaroo:new-mail-available.window="if ($event.detail && $event.detail.mailboxID === $el.dataset.mailboxId) newMailAvailable = true"
 		@mailaroo:mail-refreshed.window="if ($event.detail && $event.detail.mailboxID === $el.dataset.mailboxId) newMailAvailable = false"
 	>
@@ -276,7 +277,7 @@ templ MailboxContent(mailboxID uuid.UUID, filter string, emails []models.Email, 
 						{{ count := categoryCounts[cat] }}
 						if count > 0 {
 							{{
-								href := "/mailbox/" + mailboxID.String() + "?filter=" + filter
+								href := "/mailbox/" + mailboxID.String() + "?filter=" + url.QueryEscape(filter)
 								if currentCategory != cat {
 									href = href + "&category=" + url.QueryEscape(cat)
 								}
@@ -302,10 +303,10 @@ templ MailboxContent(mailboxID uuid.UUID, filter string, emails []models.Email, 
 			<!-- Email List -->
 			<div
 				id="email-list-scroller"
+				data-scroll-key={ "mailbox-scroll-" + mailboxID.String() + "-" + filter }
 				class="flex-1 overflow-y-auto"
-				x-data={ fmt.Sprintf(`{ scrollKey: 'mailbox-scroll-%s-%s' }`, mailboxID.String(), filter) }
-				x-init="$nextTick(() => { const p = sessionStorage.getItem(scrollKey); if (p) $el.scrollTop = parseInt(p, 10); })"
-				@scroll.passive="sessionStorage.setItem(scrollKey, $el.scrollTop)"
+				x-init="$nextTick(() => { const p = sessionStorage.getItem($el.dataset.scrollKey); if (p) $el.scrollTop = parseInt(p, 10); })"
+				@scroll.passive="sessionStorage.setItem($el.dataset.scrollKey, $el.scrollTop)"
 			>
 				if len(emails) > 0 {
 					{{
@@ -315,7 +316,7 @@ templ MailboxContent(mailboxID uuid.UUID, filter string, emails []models.Email, 
 						if searchQuery != "" {
 							loadMoreURL = "/mailbox/" + mailboxID.String() + "/search/more?q=" + url.QueryEscape(searchQuery) + "&cursor=" + cursor
 						} else {
-							loadMoreURL = "/mailbox/" + mailboxID.String() + "/more?filter=" + filter + "&cursor=" + cursor
+							loadMoreURL = "/mailbox/" + mailboxID.String() + "/more?filter=" + url.QueryEscape(filter) + "&cursor=" + cursor
 							if currentCategory != "" {
 								loadMoreURL += "&category=" + url.QueryEscape(currentCategory)
 							}

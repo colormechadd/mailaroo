@@ -1,27 +1,62 @@
 package smtp
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net"
+	stdmail "net/mail"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/colormechadd/mailaroo/internal/config"
 	"github.com/colormechadd/mailaroo/internal/db"
+	"github.com/colormechadd/mailaroo/internal/outbound"
 	"github.com/colormechadd/mailaroo/internal/pipeline"
 	"github.com/colormechadd/mailaroo/pkg/auth"
 	"github.com/colormechadd/mailaroo/pkg/models"
+	"github.com/emersion/go-message/charset"
 	"github.com/emersion/go-sasl"
 	gosmtp "github.com/emersion/go-smtp"
 	"github.com/google/uuid"
 	"golang.org/x/time/rate"
 )
+
+var relayAddressParser = &stdmail.AddressParser{
+	WordDecoder: &mime.WordDecoder{CharsetReader: charset.Reader},
+}
+
+const (
+	maxGlobalSMTPConns       = 256
+	maxPerIPSMTPConns        = 6
+	maxConcurrentDataReads   = 32
+	dataSlotAcquireTimeout   = 10 * time.Second
+	maxAuthFailuresPerConn   = 5
+	maxUnknownRcptPerConn    = 10
+	maxMessagesPerConn       = 100
+	maxAuthLimiterEntries    = 10000
+)
+
+func smtpIPKey(ip net.IP) string {
+	if ip == nil {
+		return ""
+	}
+	if ip4 := ip.To4(); ip4 != nil {
+		return ip4.String()
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+}
+
+type authLimitEntry struct {
+	limiter  *rate.Limiter
+	lastSeen time.Time
+}
 
 // RecipientInfo stores mapping details for a recipient
 type RecipientInfo struct {
@@ -46,21 +81,28 @@ type SMTPOutboundDB interface {
 
 // Backend implements smtp.Backend
 type Backend struct {
-	cfg         config.SMTPConfig
-	rateCfg     config.RateLimitConfig
-	db          db.MailDB
-	rateLimitDB db.RateLimitDB
-	pipeline    *pipeline.Pipeline
-	authDB      SMTPAuthDB
-	outboundDB  SMTPOutboundDB
-	logger      *slog.Logger
-	mu          sync.Mutex
-	userLimit   map[uuid.UUID]*rate.Limiter
+	cfg           config.SMTPConfig
+	rateCfg       config.RateLimitConfig
+	db            db.MailDB
+	rateLimitDB   db.RateLimitDB
+	pipeline      *pipeline.Pipeline
+	authDB        SMTPAuthDB
+	outboundDB    SMTPOutboundDB
+	dkimSigner    *outbound.DKIMSigner
+	logger        *slog.Logger
+	mu            sync.Mutex
+	userLimit     map[uuid.UUID]*rate.Limiter
+	authIPLimit   map[string]*authLimitEntry
+	authUserLimit map[string]*authLimitEntry
+	dataSem       chan struct{}
 }
 
 func (bkd *Backend) getUserOutboundLimiter(userID uuid.UUID) *rate.Limiter {
 	bkd.mu.Lock()
 	defer bkd.mu.Unlock()
+	if bkd.userLimit == nil {
+		bkd.userLimit = make(map[uuid.UUID]*rate.Limiter)
+	}
 	if l, ok := bkd.userLimit[userID]; ok {
 		return l
 	}
@@ -68,6 +110,72 @@ func (bkd *Backend) getUserOutboundLimiter(userID uuid.UUID) *rate.Limiter {
 	l := rate.NewLimiter(r, bkd.rateCfg.OutboundPerUserHour)
 	bkd.userLimit[userID] = l
 	return l
+}
+
+func (bkd *Backend) allowAuthAttempt(ipKey, username string) bool {
+	bkd.mu.Lock()
+	defer bkd.mu.Unlock()
+
+	now := time.Now()
+	check := func(m *map[string]*authLimitEntry, key string) bool {
+		if key == "" {
+			return true
+		}
+		if *m == nil {
+			*m = make(map[string]*authLimitEntry)
+		}
+		if e, ok := (*m)[key]; ok {
+			e.lastSeen = now
+			return e.limiter.Allow()
+		}
+		if len(*m) >= maxAuthLimiterEntries {
+			cutoff := now.Add(-15 * time.Minute)
+			for k, v := range *m {
+				if v.lastSeen.Before(cutoff) {
+					delete(*m, k)
+				}
+			}
+			if len(*m) >= maxAuthLimiterEntries {
+				var oldestKey string
+				var oldestTime time.Time
+				for k, v := range *m {
+					if oldestKey == "" || v.lastSeen.Before(oldestTime) {
+						oldestKey = k
+						oldestTime = v.lastSeen
+					}
+				}
+				if oldestKey != "" {
+					delete(*m, oldestKey)
+				}
+			}
+		}
+		e := &authLimitEntry{
+			limiter:  rate.NewLimiter(rate.Every(time.Minute/5), 5),
+			lastSeen: now,
+		}
+		(*m)[key] = e
+		return e.limiter.Allow()
+	}
+
+	return check(&bkd.authIPLimit, ipKey) && check(&bkd.authUserLimit, strings.ToLower(strings.TrimSpace(username)))
+}
+
+func (bkd *Backend) acquireDataSlot(timeout time.Duration) (func(), bool) {
+	bkd.mu.Lock()
+	if bkd.dataSem == nil {
+		bkd.dataSem = make(chan struct{}, maxConcurrentDataReads)
+	}
+	sem := bkd.dataSem
+	bkd.mu.Unlock()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, true
+	case <-timer.C:
+		return nil, false
+	}
 }
 
 func (bkd *Backend) NewSession(c *gosmtp.Conn) (gosmtp.Session, error) {
@@ -97,12 +205,15 @@ func (bkd *Backend) NewSession(c *gosmtp.Conn) (gosmtp.Session, error) {
 
 // Session implements smtp.Session
 type Session struct {
-	backend       *Backend
-	remoteIP      net.IP
-	from          string
-	to            []RecipientInfo
-	connectSteps  []models.IngestionStep
-	mailFromSteps []models.IngestionStep
+	backend          *Backend
+	remoteIP         net.IP
+	from             string
+	to               []RecipientInfo
+	connectSteps     []models.IngestionStep
+	mailFromSteps    []models.IngestionStep
+	authFailures     int
+	unknownRcptCount int
+	messageCount     int
 
 	// Auth state (for authenticated MTA relay)
 	authenticated bool
@@ -123,21 +234,74 @@ func (s *Session) Auth(mech string) (sasl.Server, error) {
 			Message: "AUTH not supported",
 		}
 	}
+	if !strings.EqualFold(mech, sasl.Plain) {
+		return nil, gosmtp.ErrAuthUnknownMechanism
+	}
+	if s.authFailures >= maxAuthFailuresPerConn {
+		return nil, &gosmtp.SMTPError{
+			Code:         421,
+			EnhancedCode: gosmtp.EnhancedCode{4, 7, 0},
+			Message:      "Too many authentication failures",
+		}
+	}
 
 	return sasl.NewPlainServer(func(identity, username, password string) error {
+		if s.authFailures >= maxAuthFailuresPerConn {
+			return &gosmtp.SMTPError{
+				Code:         421,
+				EnhancedCode: gosmtp.EnhancedCode{4, 7, 0},
+				Message:      "Too many authentication failures",
+			}
+		}
+
+		ipKey := smtpIPKey(s.remoteIP)
+		if !s.backend.allowAuthAttempt(ipKey, username) {
+			s.authFailures++
+			s.backend.logger.Warn("smtp auth rate limited", "ip", ipKey, "username", username)
+			return &gosmtp.SMTPError{
+				Code:         454,
+				EnhancedCode: gosmtp.EnhancedCode{4, 7, 0},
+				Message:      "Too many authentication attempts, please try again later",
+			}
+		}
+
+		if len(password) > auth.MaxPasswordBytes {
+			s.authFailures++
+			return &gosmtp.SMTPError{
+				Code:         535,
+				EnhancedCode: gosmtp.EnhancedCode{5, 7, 8},
+				Message:      "Authentication failed",
+			}
+		}
+
 		user, err := s.backend.authDB.GetUserByUsername(context.Background(), username)
 		if err != nil || !user.IsActive {
+			auth.DummyComparePassword()
+			s.authFailures++
 			return &gosmtp.SMTPError{
-				Code:    535,
-				Message: "Authentication failed",
+				Code:         535,
+				EnhancedCode: gosmtp.EnhancedCode{5, 7, 8},
+				Message:      "Authentication failed",
 			}
 		}
 
 		valid, err := auth.ComparePassword(password, user.PasswordHash)
 		if err != nil || !valid {
+			s.authFailures++
 			return &gosmtp.SMTPError{
-				Code:    535,
-				Message: "Authentication failed",
+				Code:         535,
+				EnhancedCode: gosmtp.EnhancedCode{5, 7, 8},
+				Message:      "Authentication failed",
+			}
+		}
+
+		if user.TOTPEnabled {
+			s.authFailures++
+			s.backend.logger.Warn("smtp auth rejected: 2FA enabled on account", "user_id", user.ID, "username", username)
+			return &gosmtp.SMTPError{
+				Code:         535,
+				EnhancedCode: gosmtp.EnhancedCode{5, 7, 8},
+				Message:      "Authentication failed",
 			}
 		}
 
@@ -210,7 +374,15 @@ func (s *Session) Rcpt(to string, opts *gosmtp.RcptOptions) error {
 	// Resolve the target mailbox
 	mb, mappingID, err := s.backend.db.LookupMailboxByAddress(context.Background(), to)
 	if err != nil {
+		s.unknownRcptCount++
 		s.backend.logger.Warn("recipient rejected: mailbox not found", "to", to, "from", s.from, "error", err)
+		if s.unknownRcptCount >= maxUnknownRcptPerConn {
+			return &gosmtp.SMTPError{
+				Code:         421,
+				EnhancedCode: gosmtp.EnhancedCode{4, 7, 0},
+				Message:      "Too many unknown recipients",
+			}
+		}
 		return &gosmtp.SMTPError{
 			Code:         550,
 			EnhancedCode: gosmtp.EnhancedCode{5, 1, 1},
@@ -271,6 +443,25 @@ func (s *Session) Rcpt(to string, opts *gosmtp.RcptOptions) error {
 }
 
 func (s *Session) Data(r io.Reader) error {
+	s.messageCount++
+	if s.messageCount > maxMessagesPerConn {
+		return &gosmtp.SMTPError{
+			Code:         421,
+			EnhancedCode: gosmtp.EnhancedCode{4, 7, 0},
+			Message:      "Too many messages in one session",
+		}
+	}
+
+	release, ok := s.backend.acquireDataSlot(dataSlotAcquireTimeout)
+	if !ok {
+		return &gosmtp.SMTPError{
+			Code:         451,
+			EnhancedCode: gosmtp.EnhancedCode{4, 3, 2},
+			Message:      "Server busy, please try again later",
+		}
+	}
+	defer release()
+
 	data, err := io.ReadAll(r)
 	if err != nil {
 		s.backend.logger.Error("failed to read email data", "error", err)
@@ -284,8 +475,59 @@ func (s *Session) Data(r io.Reader) error {
 	return s.handleInbound(data)
 }
 
+// validateRelayFromHeader parses the RFC 5322 From header from relayed message data
+// and ensures there is exactly one valid single-address From header.
+func validateRelayFromHeader(data []byte) (string, error) {
+	msg, err := stdmail.ReadMessage(bytes.NewReader(data))
+	if err != nil {
+		return "", fmt.Errorf("malformed message headers")
+	}
+	fromHeaders := msg.Header["From"]
+	if len(fromHeaders) != 1 {
+		return "", fmt.Errorf("message must contain exactly one From header")
+	}
+	addrs, err := relayAddressParser.ParseList(fromHeaders[0])
+	if err != nil || len(addrs) != 1 {
+		return "", fmt.Errorf("From header must contain exactly one valid address")
+	}
+	addr := strings.TrimSpace(addrs[0].Address)
+	if addr == "" || !strings.Contains(addr, "@") {
+		return "", fmt.Errorf("invalid From header address")
+	}
+	return addr, nil
+}
+
 func (s *Session) handleOutbound(data []byte) error {
 	s.backend.logger.Info("smtp outbound relay", "from", s.from, "rcpt_count", len(s.to), "user_id", s.userID)
+
+	// Enforce that RFC 5322 From header matches an authorized sending address for this user
+	headerFrom, err := validateRelayFromHeader(data)
+	if err != nil {
+		s.backend.logger.Warn("smtp relay rejected: invalid From header", "user_id", s.userID, "envelope_from", s.from, "error", err)
+		return &gosmtp.SMTPError{
+			Code:         550,
+			EnhancedCode: gosmtp.EnhancedCode{5, 7, 1},
+			Message:      "Invalid From header: " + err.Error(),
+		}
+	}
+	if !strings.EqualFold(headerFrom, s.from) {
+		ok, authErr := s.backend.authDB.IsAuthorizedSendingAddress(context.Background(), s.userID, headerFrom)
+		if authErr != nil {
+			s.backend.logger.Error("smtp relay: failed to verify From header permission", "user_id", s.userID, "header_from", headerFrom, "error", authErr)
+			return &gosmtp.SMTPError{
+				Code:    451,
+				Message: "Temporary failure checking From header permission",
+			}
+		}
+		if !ok {
+			s.backend.logger.Warn("smtp relay rejected: unauthorized From header", "user_id", s.userID, "envelope_from", s.from, "header_from", headerFrom)
+			return &gosmtp.SMTPError{
+				Code:         550,
+				EnhancedCode: gosmtp.EnhancedCode{5, 7, 1},
+				Message:      "From header address is not authorized for your account",
+			}
+		}
+	}
 
 	// Rate limit check
 	if s.backend.rateCfg.OutboundPerUserHour > 0 {
@@ -299,12 +541,24 @@ func (s *Session) handleOutbound(data []byte) error {
 		}
 	}
 
+	// DKIM-sign validated relayed messages when DKIM signing is configured
+	if s.backend.dkimSigner != nil {
+		if parts := strings.SplitN(headerFrom, "@", 2); len(parts) == 2 {
+			signed, signErr := s.backend.dkimSigner.Sign(strings.ToLower(parts[1]), data)
+			if signErr != nil {
+				s.backend.logger.Error("smtp relay: DKIM signing failed", "domain", parts[1], "error", signErr)
+			} else {
+				data = signed
+			}
+		}
+	}
+
 	recipients := make([]string, 0, len(s.to))
 	for _, rcpt := range s.to {
 		recipients = append(recipients, rcpt.Address)
 	}
 
-	_, err := s.backend.outboundDB.InsertOutboundJob(
+	_, err = s.backend.outboundDB.InsertOutboundJob(
 		context.Background(),
 		nil,
 		s.from,
@@ -411,18 +665,22 @@ func (s *Session) Logout() error {
 }
 
 // CreateServers initializes and starts the SMTP servers on the configured ports
-func CreateServers(cfg config.SMTPConfig, rateCfg config.RateLimitConfig, mailDB db.MailDB, rateLimitDB db.RateLimitDB, p *pipeline.Pipeline, authDB SMTPAuthDB, outboundDB SMTPOutboundDB) ([]*gosmtp.Server, error) {
+func CreateServers(cfg config.SMTPConfig, rateCfg config.RateLimitConfig, mailDB db.MailDB, rateLimitDB db.RateLimitDB, p *pipeline.Pipeline, authDB SMTPAuthDB, outboundDB SMTPOutboundDB, dkimSigner *outbound.DKIMSigner) ([]*gosmtp.Server, error) {
 	var servers []*gosmtp.Server
 	be := &Backend{
-		cfg:         cfg,
-		rateCfg:     rateCfg,
-		db:          mailDB,
-		rateLimitDB: rateLimitDB,
-		pipeline:    p,
-		authDB:      authDB,
-		outboundDB:  outboundDB,
-		logger:      slog.With("service", "smtp"),
-		userLimit:   make(map[uuid.UUID]*rate.Limiter),
+		cfg:           cfg,
+		rateCfg:       rateCfg,
+		db:            mailDB,
+		rateLimitDB:   rateLimitDB,
+		pipeline:      p,
+		authDB:        authDB,
+		outboundDB:    outboundDB,
+		dkimSigner:    dkimSigner,
+		logger:        slog.With("service", "smtp"),
+		userLimit:     make(map[uuid.UUID]*rate.Limiter),
+		authIPLimit:   make(map[string]*authLimitEntry),
+		authUserLimit: make(map[string]*authLimitEntry),
+		dataSem:       make(chan struct{}, maxConcurrentDataReads),
 	}
 
 	var tlsConfig *tls.Config
@@ -432,7 +690,10 @@ func CreateServers(cfg config.SMTPConfig, rateCfg config.RateLimitConfig, mailDB
 		if err != nil {
 			return nil, fmt.Errorf("failed to load TLS key pair: %w", err)
 		}
-		tlsConfig = &tls.Config{Certificates: []tls.Certificate{cert}}
+		tlsConfig = &tls.Config{
+			Certificates: []tls.Certificate{cert},
+			MinVersion:   tls.VersionTLS12,
+		}
 	} else {
 		be.logger.Warn("no smtp tls certificates provided, STARTTLS will not be available")
 	}
@@ -454,6 +715,107 @@ func CreateServers(cfg config.SMTPConfig, rateCfg config.RateLimitConfig, mailDB
 	return servers, nil
 }
 
+// limitingListener enforces global and per-IP concurrent SMTP connection limits
+// and drops blocked IPs at TCP Accept() before HELO/EHLO.
+type limitingListener struct {
+	net.Listener
+	rateLimitDB db.RateLimitDB
+	logger      *slog.Logger
+	maxGlobal   int
+	maxPerIP    int
+
+	mu      sync.Mutex
+	active  int
+	byIPKey map[string]int
+}
+
+func newLimitingListener(inner net.Listener, rateLimitDB db.RateLimitDB, logger *slog.Logger, maxGlobal, maxPerIP int) *limitingListener {
+	return &limitingListener{
+		Listener:    inner,
+		rateLimitDB: rateLimitDB,
+		logger:      logger,
+		maxGlobal:   maxGlobal,
+		maxPerIP:    maxPerIP,
+		byIPKey:     make(map[string]int),
+	}
+}
+
+type trackedConn struct {
+	net.Conn
+	onClose func()
+	once    sync.Once
+}
+
+func (c *trackedConn) Close() error {
+	c.once.Do(c.onClose)
+	return c.Conn.Close()
+}
+
+func (l *limitingListener) Accept() (net.Conn, error) {
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+
+		var parsedIP net.IP
+		if host, _, splitErr := net.SplitHostPort(conn.RemoteAddr().String()); splitErr == nil {
+			parsedIP = net.ParseIP(host)
+		}
+
+		// Pre-HELO IP block check for non-loopback peers
+		if l.rateLimitDB != nil && parsedIP != nil && !parsedIP.IsLoopback() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			blocked, blockErr := l.rateLimitDB.IsIPBlocked(ctx, parsedIP)
+			cancel()
+			if blockErr == nil && blocked {
+				l.logger.Warn("smtp tcp connection dropped: ip blocked", "ip", parsedIP.String())
+				_ = conn.Close()
+				continue
+			}
+		}
+
+		ipKey := ""
+		if parsedIP != nil && !parsedIP.IsLoopback() {
+			ipKey = smtpIPKey(parsedIP)
+		}
+
+		l.mu.Lock()
+		if l.maxGlobal > 0 && l.active >= l.maxGlobal {
+			l.mu.Unlock()
+			l.logger.Warn("smtp tcp connection dropped: global connection limit reached", "limit", l.maxGlobal)
+			_ = conn.Close()
+			continue
+		}
+		if ipKey != "" && l.maxPerIP > 0 && l.byIPKey[ipKey] >= l.maxPerIP {
+			l.mu.Unlock()
+			l.logger.Warn("smtp tcp connection dropped: per-ip connection limit reached", "ip", ipKey, "limit", l.maxPerIP)
+			_ = conn.Close()
+			continue
+		}
+		l.active++
+		if ipKey != "" {
+			l.byIPKey[ipKey]++
+		}
+		l.mu.Unlock()
+
+		return &trackedConn{
+			Conn: conn,
+			onClose: func() {
+				l.mu.Lock()
+				l.active--
+				if ipKey != "" {
+					l.byIPKey[ipKey]--
+					if l.byIPKey[ipKey] <= 0 {
+						delete(l.byIPKey, ipKey)
+					}
+				}
+				l.mu.Unlock()
+			},
+		}, nil
+	}
+}
+
 func StartServer(srv *gosmtp.Server) error {
 	log := slog.With("service", "smtp")
 	tlsStatus := "disabled"
@@ -462,19 +824,33 @@ func StartServer(srv *gosmtp.Server) error {
 	}
 	log.Info("Starting SMTP server", "addr", srv.Addr, "starttls", tlsStatus)
 
-	var err error
-	if strings.HasSuffix(srv.Addr, ":465") || strings.HasSuffix(srv.Addr, ":4650") {
-		if srv.TLSConfig == nil {
-			log.Error("Implicit TLS requested but no certificates provided. Skipping port.", "addr", srv.Addr)
-			return err
-		}
-		log.Info("Using implicit TLS for port", "addr", srv.Addr)
-		err = srv.ListenAndServeTLS()
-	} else {
-		err = srv.ListenAndServe()
+	var rlDB db.RateLimitDB
+	if be, ok := srv.Backend.(*Backend); ok {
+		rlDB = be.rateLimitDB
 	}
 
+	implicitTLS := strings.HasSuffix(srv.Addr, ":465") || strings.HasSuffix(srv.Addr, ":4650")
+	if implicitTLS && srv.TLSConfig == nil {
+		log.Error("Implicit TLS requested but no certificates provided. Skipping port.", "addr", srv.Addr)
+		return nil
+	}
+
+	rawLn, err := net.Listen("tcp", srv.Addr)
 	if err != nil {
+		log.Error("SMTP listen failed", "addr", srv.Addr, "error", err)
+		return err
+	}
+
+	// Enforce TCP connection caps and IP blocks before TLS handshake, while keeping
+	// tls.NewListener outermost so go-smtp receives a real *tls.Conn for AUTH/TLS checks.
+	var serveLn net.Listener = newLimitingListener(rawLn, rlDB, log, maxGlobalSMTPConns, maxPerIPSMTPConns)
+	if implicitTLS {
+		log.Info("Using implicit TLS for port", "addr", srv.Addr)
+		serveLn = tls.NewListener(serveLn, srv.TLSConfig)
+	}
+
+	err = srv.Serve(serveLn)
+	if err != nil && !errors.Is(err, gosmtp.ErrServerClosed) {
 		log.Error("SMTP server failed", "addr", srv.Addr, "error", err)
 	}
 	return err

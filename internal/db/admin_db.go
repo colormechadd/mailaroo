@@ -216,7 +216,7 @@ func (db *DB) ListSendingAddressesByMailboxID(ctx context.Context, mailboxID uui
 
 func (db *DB) GetUserByUsername(ctx context.Context, username string) (*models.User, error) {
 	var user models.User
-	err := db.GetContext(ctx, &user, db.Rebind(`SELECT id, username, password_hash, recovery_email, is_active, is_admin, totp_enabled, totp_secret, totp_backup_codes, custom_css FROM "user" WHERE username = ?`), username)
+	err := db.GetContext(ctx, &user, db.Rebind(`SELECT id, username, password_hash, recovery_email, is_active, is_admin, totp_enabled, totp_secret, totp_backup_codes, last_totp_step, custom_css FROM "user" WHERE username = ?`), username)
 	return &user, err
 }
 

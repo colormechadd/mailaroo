@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -12,66 +13,41 @@ import (
 	"strings"
 	"time"
 
+	"github.com/colormechadd/mailaroo/internal/netutil"
 	"github.com/colormechadd/mailaroo/internal/proxy"
 )
 
-var privateIPNets = func() []*net.IPNet {
-	var nets []*net.IPNet
-	for _, cidr := range []string{
-		"0.0.0.0/8",
-		"10.0.0.0/8",
-		"100.64.0.0/10",
-		"127.0.0.0/8",
-		"169.254.0.0/16",
-		"172.16.0.0/12",
-		"192.168.0.0/16",
-		"::1/128",
-		"fc00::/7",
-		"fe80::/10",
-	} {
-		_, ipNet, _ := net.ParseCIDR(cidr)
-		nets = append(nets, ipNet)
-	}
-	return nets
-}()
-
 func isPrivateIP(ip net.IP) bool {
-	if ip == nil {
-		return true
-	}
-	if ip4 := ip.To4(); ip4 != nil {
-		ip = ip4
-	}
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
-		return true
-	}
-	for _, ipNet := range privateIPNets {
-		if ipNet.Contains(ip) {
-			return true
-		}
-	}
-	return false
+	return netutil.IsPrivateOrReservedIP(ip)
 }
 
 // ssrfSafeDialContext resolves the target hostname and rejects connections to
 // private/loopback IP ranges before dialing. This check runs after DNS
 // resolution so it catches DNS-based SSRF attempts.
 func ssrfSafeDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return nil, err
+	return netutil.SafeDialContext(ctx, network, addr)
+}
+
+// allowedProxyImageTypes enumerates safe raster image media types that
+// /proxy/image may serve. Active formats such as image/svg+xml are excluded.
+var allowedProxyImageTypes = map[string]string{
+	"image/png":                "image/png",
+	"image/jpeg":               "image/jpeg",
+	"image/jpg":                "image/jpeg",
+	"image/gif":                "image/gif",
+	"image/webp":               "image/webp",
+	"image/avif":               "image/avif",
+	"image/bmp":                "image/bmp",
+	"image/x-icon":             "image/x-icon",
+	"image/vnd.microsoft.icon": "image/x-icon",
+}
+
+func isAVIFMagic(b []byte) bool {
+	if len(b) < 12 || string(b[4:8]) != "ftyp" {
+		return false
 	}
-	addrs, err := net.DefaultResolver.LookupHost(ctx, host)
-	if err != nil {
-		return nil, err
-	}
-	for _, a := range addrs {
-		ip := net.ParseIP(a)
-		if ip == nil || isPrivateIP(ip) {
-			return nil, fmt.Errorf("proxy: address %s is not allowed", a)
-		}
-	}
-	return (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(addrs[0], port))
+	brand := string(b[8:12])
+	return brand == "avif" || brand == "avis" || bytes.Contains(b[:min(len(b), 32)], []byte("avif"))
 }
 
 var proxyHTTPClient = &http.Client{
@@ -143,18 +119,44 @@ func (s *Server) handleProxyImage(w http.ResponseWriter, r *http.Request) {
 
 	ct := resp.Header.Get("Content-Type")
 	mediaType, _, _ := mime.ParseMediaType(ct)
-	if !strings.HasPrefix(mediaType, "image/") {
-		s.logger.Error("image proxy received non-image content type", "url", rawURL, "content_type", ct)
+	canonicalCT, ok := allowedProxyImageTypes[strings.ToLower(mediaType)]
+	if !ok {
+		s.logger.Error("image proxy received disallowed content type", "url", rawURL, "content_type", ct)
 		http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
 		return
 	}
 
-	w.Header().Set("Content-Type", ct)
-	for _, h := range []string{"Cache-Control", "ETag", "Last-Modified", "Content-Length", "Expires"} {
+	limited := io.LimitReader(resp.Body, 10<<20)
+	var sniffBuf [512]byte
+	n, readErr := io.ReadFull(limited, sniffBuf[:])
+	if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
+		s.logger.Error("image proxy read failed", "url", rawURL, "err", readErr)
+		http.Error(w, "bad gateway", http.StatusBadGateway)
+		return
+	}
+	head := sniffBuf[:n]
+	sniffedCT, _, _ := mime.ParseMediaType(http.DetectContentType(head))
+	if canonicalSniffed, ok := allowedProxyImageTypes[strings.ToLower(sniffedCT)]; ok {
+		canonicalCT = canonicalSniffed
+	} else if canonicalCT == "image/avif" && isAVIFMagic(head) {
+		// http.DetectContentType does not recognize AVIF; magic bytes verified.
+	} else {
+		s.logger.Error("image proxy sniffed disallowed content type", "url", rawURL, "declared", ct, "sniffed", sniffedCT)
+		http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
+		return
+	}
+
+	w.Header().Set("Content-Type", canonicalCT)
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	for _, h := range []string{"ETag", "Last-Modified"} {
 		if v := resp.Header.Get(h); v != "" {
 			w.Header().Set(h, v)
 		}
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	io.Copy(w, io.LimitReader(resp.Body, 10<<20))
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	if _, err := w.Write(head); err != nil {
+		return
+	}
+	_, _ = io.Copy(w, limited)
 }

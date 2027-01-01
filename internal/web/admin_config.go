@@ -403,9 +403,15 @@ func (s *Server) buildAdminConfigView() templates.AdminConfigView {
 					Label:   "Canonical Base URL",
 					EnvVar:  "MAILAROO_WEB_BASE_URL",
 					Value:   fallbackEmpty(cfg.Web.BaseURL, "(derived from request Host)"),
-					Options: "Optional public URL for password reset links (e.g. https://mail.example.com)",
+					Options: "Public URL for links in emails (e.g. https://mail.example.com) · Required for password resets when Trust Reverse Proxy Headers is enabled",
 				},
 				boolRow("Trust Reverse Proxy Headers", "MAILAROO_WEB_TRUST_PROXY", cfg.Web.TrustProxy, "Default: false · Set true only behind nginx, Caddy, or Traefik"),
+				{
+					Label:   "Trusted Proxy CIDRs",
+					EnvVar:  "MAILAROO_WEB_TRUSTED_PROXIES",
+					Value:   fallbackEmpty(strings.Join(cfg.Web.TrustedProxies, ", "), "(all peers — set CIDRs to restrict)"),
+					Options: "Comma-separated IPs or CIDRs allowed to supply X-Forwarded-For / X-Forwarded-Host when Trust Reverse Proxy Headers is enabled",
+				},
 				{
 					Label:   "Session Lifetime",
 					EnvVar:  "MAILAROO_WEB_SESSION_EXPIRATION_SECONDS",

@@ -87,13 +87,14 @@ type Config struct {
 	} `mapstructure:"DKIM"`
 
 	Web struct {
-		CSRFAuthKey              string `mapstructure:"CSRF_AUTH_KEY"`
-		CSRFAuthKeyFile          string `mapstructure:"CSRF_AUTH_KEY_FILE"`
-		TrustProxy               bool   `mapstructure:"TRUST_PROXY"`
-		CertFile                 string `mapstructure:"CERT_FILE"`
-		CertKeyFile              string `mapstructure:"CERT_KEY_FILE"`
-		SessionExpirationSeconds int    `mapstructure:"SESSION_EXPIRATION_SECONDS"`
-		BaseURL                  string `mapstructure:"BASE_URL"`
+		CSRFAuthKey              string   `mapstructure:"CSRF_AUTH_KEY"`
+		CSRFAuthKeyFile          string   `mapstructure:"CSRF_AUTH_KEY_FILE"`
+		TrustProxy               bool     `mapstructure:"TRUST_PROXY"`
+		TrustedProxies           []string `mapstructure:"TRUSTED_PROXIES"`
+		CertFile                 string   `mapstructure:"CERT_FILE"`
+		CertKeyFile              string   `mapstructure:"CERT_KEY_FILE"`
+		SessionExpirationSeconds int      `mapstructure:"SESSION_EXPIRATION_SECONDS"`
+		BaseURL                  string   `mapstructure:"BASE_URL"`
 	} `mapstructure:"WEB"`
 
 	Classifier ClassifierConfig `mapstructure:"CLASSIFIER"`
@@ -233,6 +234,7 @@ func LoadConfig() (*Config, error) {
 	viper.SetDefault("WEB_PORT", 8080)
 	viper.SetDefault("WEB.CSRF_AUTH_KEY_FILE", "./data/csrf.key")
 	viper.SetDefault("WEB.TRUST_PROXY", false)
+	viper.SetDefault("WEB.TRUSTED_PROXIES", []string{})
 	viper.SetDefault("WEB.CERT_FILE", "")
 	viper.SetDefault("WEB.CERT_KEY_FILE", "")
 	viper.SetDefault("WEB.SESSION_EXPIRATION_SECONDS", 86400*30)
@@ -277,6 +279,7 @@ func LoadConfig() (*Config, error) {
 	viper.BindEnv("WEB.CSRF_AUTH_KEY")
 	viper.BindEnv("WEB.CSRF_AUTH_KEY_FILE")
 	viper.BindEnv("WEB.TRUST_PROXY")
+	viper.BindEnv("WEB.TRUSTED_PROXIES")
 	viper.BindEnv("WEB.CERT_FILE")
 	viper.BindEnv("WEB.CERT_KEY_FILE")
 	viper.BindEnv("WEB.SESSION_EXPIRATION_SECONDS")
@@ -351,6 +354,20 @@ func LoadConfig() (*Config, error) {
 		cfg.SMTP.AuthEnabled = auth == "true"
 	}
 
+	if len(cfg.Web.TrustedProxies) == 0 {
+		if envProxies := viper.GetString("WEB_TRUSTED_PROXIES"); envProxies != "" {
+			var proxies []string
+			for _, p := range strings.Split(envProxies, ",") {
+				if trimmed := strings.TrimSpace(p); trimmed != "" {
+					proxies = append(proxies, trimmed)
+				}
+			}
+			if len(proxies) > 0 {
+				cfg.Web.TrustedProxies = proxies
+			}
+		}
+	}
+
 	return &cfg, nil
 }
 
@@ -389,6 +406,9 @@ func BindFlags(fs *pflag.FlagSet) {
 
 	fs.Bool("web-trust-proxy", false, "Trust X-Forwarded-For / X-Real-IP headers from a reverse proxy")
 	viper.BindPFlag("WEB.TRUST_PROXY", fs.Lookup("web-trust-proxy"))
+
+	fs.StringSlice("web-trusted-proxies", []string{}, "Comma-separated trusted reverse proxy CIDRs or IPs (used when --web-trust-proxy is enabled)")
+	viper.BindPFlag("WEB.TRUSTED_PROXIES", fs.Lookup("web-trusted-proxies"))
 
 	fs.Int("web-session-expiration-seconds", 86400*30, "Duration of session cookie in seconds")
 	viper.BindPFlag("WEB.SESSION_EXPIRATION_SECONDS", fs.Lookup("web-session-expiration-seconds"))

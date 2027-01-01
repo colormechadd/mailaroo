@@ -1,12 +1,29 @@
 package web
 
 import (
+	"net"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/time/rate"
 )
+
+const (
+	maxIPRateLimiterEntries = 10000
+	ipRateLimiterIdleTTL    = 15 * time.Minute
+)
+
+func normalizeLimiterKey(key string) string {
+	ip := net.ParseIP(key)
+	if ip == nil {
+		return key
+	}
+	if ip4 := ip.To4(); ip4 != nil {
+		return ip4.String()
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+}
 
 type loginEntry struct {
 	limiter  *rate.Limiter
@@ -34,17 +51,40 @@ func newIPRateLimiter(interval time.Duration, burst int) *ipRateLimiter {
 }
 
 func (l *ipRateLimiter) Limiter(ip string) *rate.Limiter {
+	key := normalizeLimiterKey(ip)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if e, ok := l.entries[ip]; ok {
-		e.lastSeen = time.Now()
+	now := time.Now()
+	if e, ok := l.entries[key]; ok {
+		e.lastSeen = now
 		return e.limiter
+	}
+	if len(l.entries) >= maxIPRateLimiterEntries {
+		cutoff := now.Add(-ipRateLimiterIdleTTL)
+		for k, e := range l.entries {
+			if e.lastSeen.Before(cutoff) {
+				delete(l.entries, k)
+			}
+		}
+		if len(l.entries) >= maxIPRateLimiterEntries {
+			var oldestKey string
+			var oldestTime time.Time
+			for k, e := range l.entries {
+				if oldestKey == "" || e.lastSeen.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = e.lastSeen
+				}
+			}
+			if oldestKey != "" {
+				delete(l.entries, oldestKey)
+			}
+		}
 	}
 	e := &loginEntry{
 		limiter:  rate.NewLimiter(rate.Every(l.interval), l.burst),
-		lastSeen: time.Now(),
+		lastSeen: now,
 	}
-	l.entries[ip] = e
+	l.entries[key] = e
 	return e.limiter
 }
 
@@ -64,7 +104,7 @@ func (l *ipRateLimiter) cleanup() {
 		case <-ticker.C:
 			l.mu.Lock()
 			for ip, e := range l.entries {
-				if time.Since(e.lastSeen) > time.Hour {
+				if time.Since(e.lastSeen) > ipRateLimiterIdleTTL {
 					delete(l.entries, ip)
 				}
 			}

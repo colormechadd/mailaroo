@@ -31,17 +31,34 @@ func (s *Server) handleTOTPVerifyGet(w http.ResponseWriter, r *http.Request) {
 	templates.TOTPVerifyPage("", csrf.Token(r)).Render(r.Context(), w)
 }
 
+const maxTOTPPendingFailures = 5
+
+func (s *Server) clearTOTPPendingCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     "mailaroo_totp_pending",
+		Value:    "",
+		Expires:  time.Now().Add(-1 * time.Hour),
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   s.secureCookies,
+		SameSite: http.SameSiteStrictMode,
+		Path:     "/",
+	})
+}
+
 func (s *Server) handleTOTPVerifyPost(w http.ResponseWriter, r *http.Request) {
 	remoteIP, _, _ := net.SplitHostPort(r.RemoteAddr)
 	if remoteIP == "" {
 		remoteIP = r.RemoteAddr
 	}
 
-	if s.loginLimiters.Tokens(remoteIP) < 1 {
+	if s.totpLimiters != nil && !s.totpLimiters.Allow(remoteIP) {
 		s.logger.Warn("TOTP verification rate limited", "ip", remoteIP)
 		http.Error(w, "Too many failed attempts, please try again later", http.StatusTooManyRequests)
 		return
 	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 
 	cookie, err := r.Cookie("mailaroo_totp_pending")
 	if err != nil {
@@ -51,49 +68,61 @@ func (s *Server) handleTOTPVerifyPost(w http.ResponseWriter, r *http.Request) {
 
 	pending, err := s.DB.GetTOTPPendingByToken(r.Context(), cookie.Value)
 	if err != nil {
+		s.clearTOTPPendingCookie(w)
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
 
 	user, err := s.DB.GetUserByID(r.Context(), pending.UserID)
 	if err != nil || !user.IsActive || !user.TOTPEnabled || user.TOTPSecret == nil {
+		s.clearTOTPPendingCookie(w)
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
 
 	code := r.FormValue("code")
-	valid := auth.ValidateTOTPCode(code, *user.TOTPSecret)
+	verified := false
 
-	if !valid {
-		idx := auth.VerifyBackupCode(code, user.TOTPBackupCodes)
-		if idx < 0 {
-			if !s.loginLimiters.Allow(remoteIP) {
-				s.logger.Warn("TOTP verification rate limited", "ip", remoteIP)
-				http.Error(w, "Too many failed attempts, please try again later", http.StatusTooManyRequests)
-				return
-			}
-			templates.TOTPVerifyPage("Invalid code. Please try again.", csrf.Token(r)).Render(r.Context(), w)
-			return
-		}
-		// Consume the backup code — hard fail if removal fails to prevent reuse
-		if err := s.DB.RemoveTOTPBackupCode(r.Context(), user.ID, idx); err != nil {
-			s.logger.Error("failed to remove backup code", "user_id", user.ID, "error", err)
+	if step, ok := auth.ValidateTOTPCodeStep(code, *user.TOTPSecret); ok {
+		accepted, err := s.DB.RecordTOTPStep(r.Context(), user.ID, step)
+		if err != nil {
+			s.logger.Error("failed to record TOTP step", "user_id", user.ID, "error", err)
 			http.Error(w, "Internal server error", http.StatusInternalServerError)
 			return
 		}
+		verified = accepted
+	} else if matchedHash := auth.VerifyBackupCodeHash(code, user.TOTPBackupCodes); matchedHash != "" {
+		consumed, err := s.DB.ConsumeTOTPBackupCode(r.Context(), user.ID, matchedHash)
+		if err != nil {
+			s.logger.Error("failed to consume backup code", "user_id", user.ID, "error", err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+		verified = consumed
 	}
 
-	_ = s.DB.DeleteTOTPPending(r.Context(), cookie.Value)
+	if !verified {
+		revoked, err := s.DB.IncrementTOTPPendingFailure(r.Context(), cookie.Value, maxTOTPPendingFailures)
+		if err != nil {
+			s.logger.Error("failed to record TOTP failure", "user_id", user.ID, "error", err)
+		}
+		if revoked {
+			s.clearTOTPPendingCookie(w)
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		templates.TOTPVerifyPage("Invalid code. Please try again.", csrf.Token(r)).Render(r.Context(), w)
+		return
+	}
 
-	http.SetCookie(w, &http.Cookie{
-		Name:     "mailaroo_totp_pending",
-		Value:    "",
-		Expires:  time.Now().Add(-1 * time.Hour),
-		HttpOnly: true,
-		Secure:   s.secureCookies,
-		SameSite: http.SameSiteStrictMode,
-		Path:     "/",
-	})
+	// Atomically consume the pending token so concurrent requests cannot mint duplicate sessions.
+	if _, err := s.DB.ConsumeTOTPPending(r.Context(), cookie.Value); err != nil {
+		s.clearTOTPPendingCookie(w)
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+
+	s.clearTOTPPendingCookie(w)
 
 	token := generateToken()
 	expires := time.Now().Add(time.Duration(s.Config.Web.SessionExpirationSeconds) * time.Second)
@@ -149,6 +178,11 @@ func (s *Server) handleTOTPSetupGet(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleTOTPEnablePost(w http.ResponseWriter, r *http.Request) {
 	user := userFromContext(r)
+	if s.credLimiters != nil && !s.credLimiters.Allow(user.ID.String()) {
+		http.Error(w, "Too many attempts, please try again later", http.StatusTooManyRequests)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 
 	// Prevent silent re-enrollment: require disable-then-enable flow.
 	if user.TOTPEnabled {
@@ -165,7 +199,8 @@ func (s *Server) handleTOTPEnablePost(w http.ResponseWriter, r *http.Request) {
 
 	code := r.FormValue("code")
 
-	if !auth.ValidateTOTPCode(code, secret) {
+	step, valid := auth.ValidateTOTPCodeStep(code, secret)
+	if !valid {
 		// Re-generate QR for the stored secret so the user can try again.
 		qr, err := qrcode.New("otpauth://totp/Mailaroo:"+user.Username+"?secret="+secret+"&issuer=Mailaroo", qrcode.Medium)
 		if err != nil {
@@ -196,6 +231,10 @@ func (s *Server) handleTOTPEnablePost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal error", http.StatusInternalServerError)
 		return
 	}
+	// Record the enrollment step so the same code cannot be replayed immediately after enabling.
+	if _, err := s.DB.RecordTOTPStep(r.Context(), user.ID, step); err != nil {
+		s.logger.Error("failed to record enrollment TOTP step", "user_id", user.ID, "error", err)
+	}
 
 	s.pendingTOTP.Delete(user.ID)
 	templates.TOTPBackupCodesFragment(plainCodes).Render(r.Context(), w)
@@ -203,6 +242,11 @@ func (s *Server) handleTOTPEnablePost(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleTOTPDisablePost(w http.ResponseWriter, r *http.Request) {
 	user := userFromContext(r)
+	if s.credLimiters != nil && !s.credLimiters.Allow(user.ID.String()) {
+		http.Error(w, "Too many attempts, please try again later", http.StatusTooManyRequests)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 
 	password := r.FormValue("password")
 	match, err := auth.ComparePassword(password, user.PasswordHash)
@@ -222,6 +266,11 @@ func (s *Server) handleTOTPDisablePost(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleTOTPRegenerateBackupCodes(w http.ResponseWriter, r *http.Request) {
 	user := userFromContext(r)
+	if s.credLimiters != nil && !s.credLimiters.Allow(user.ID.String()) {
+		http.Error(w, "Too many attempts, please try again later", http.StatusTooManyRequests)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 
 	if !user.TOTPEnabled || user.TOTPSecret == nil {
 		http.Error(w, "2FA not enabled", http.StatusBadRequest)
@@ -229,7 +278,25 @@ func (s *Server) handleTOTPRegenerateBackupCodes(w http.ResponseWriter, r *http.
 	}
 
 	code := r.FormValue("code")
-	if !auth.ValidateTOTPCode(code, *user.TOTPSecret) && auth.VerifyBackupCode(code, user.TOTPBackupCodes) < 0 {
+	verified := false
+	if step, ok := auth.ValidateTOTPCodeStep(code, *user.TOTPSecret); ok {
+		accepted, err := s.DB.RecordTOTPStep(r.Context(), user.ID, step)
+		if err != nil {
+			s.logger.Error("failed to record TOTP step", "user_id", user.ID, "error", err)
+			http.Error(w, "Internal error", http.StatusInternalServerError)
+			return
+		}
+		verified = accepted
+	} else if matchedHash := auth.VerifyBackupCodeHash(code, user.TOTPBackupCodes); matchedHash != "" {
+		consumed, err := s.DB.ConsumeTOTPBackupCode(r.Context(), user.ID, matchedHash)
+		if err != nil {
+			s.logger.Error("failed to consume backup code", "user_id", user.ID, "error", err)
+			http.Error(w, "Internal error", http.StatusInternalServerError)
+			return
+		}
+		verified = consumed
+	}
+	if !verified {
 		http.Error(w, "Invalid TOTP code", http.StatusForbidden)
 		return
 	}

@@ -162,10 +162,7 @@ func (s *Server) handleBulkEmailAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	filter := r.URL.Query().Get("filter")
-	if filter == "" {
-		filter = "mail"
-	}
+	filter := normalizeMailboxFilter(r.URL.Query().Get("filter"), "mail")
 
 	action := r.FormValue("action")
 	switch action {

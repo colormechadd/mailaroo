@@ -200,6 +200,22 @@ func (s *Server) handleAdminUserToggleActive(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "Internal error", http.StatusInternalServerError)
 		return
 	}
+	if s.DB != nil {
+		if target, err := s.DB.GetUserByID(r.Context(), userID); err == nil && !target.IsActive {
+			if err := s.DB.ExpireAllWebmailSessionsForUser(r.Context(), userID, ""); err != nil {
+				s.logger.Error("admin: failed to revoke sessions on deactivation", "user_id", userID, "error", err)
+			}
+			if err := s.DB.DeletePasswordResetsForUser(r.Context(), userID); err != nil {
+				s.logger.Error("admin: failed to clear password resets on deactivation", "user_id", userID, "error", err)
+			}
+			if err := s.DB.DeleteTOTPPendingForUser(r.Context(), userID); err != nil {
+				s.logger.Error("admin: failed to clear pending TOTP on deactivation", "user_id", userID, "error", err)
+			}
+			if s.Hub != nil {
+				s.Hub.DisconnectUser(userID)
+			}
+		}
+	}
 	redirectAdmin(w, r, "/admin/users/"+userID.String())
 }
 

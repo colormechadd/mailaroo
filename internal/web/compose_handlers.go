@@ -527,7 +527,10 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 	for {
 		select {
-		case event := <-events:
+		case event, ok := <-events:
+			if !ok {
+				return
+			}
 			data, _ := json.Marshal(map[string]string{
 				"type":       event.Type,
 				"mailbox_id": event.MailboxID.String(),

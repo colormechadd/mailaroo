@@ -16,6 +16,7 @@ type User struct {
 	TOTPEnabled     bool        `db:"totp_enabled" json:"totp_enabled"`
 	TOTPSecret      *string     `db:"totp_secret" json:"-"`
 	TOTPBackupCodes StringArray `db:"totp_backup_codes" json:"-"`
+	LastTOTPStep    int64       `db:"last_totp_step" json:"-"`
 	CustomCSS       string      `db:"custom_css" json:"custom_css"`
 }
 
@@ -34,6 +35,7 @@ type TOTPPending struct {
 	UserID          uuid.UUID `db:"user_id"`
 	Token           string    `db:"token"`
 	ExpiresDatetime time.Time `db:"expires_datetime"`
+	FailedAttempts  int       `db:"failed_attempts"`
 }
 
 type PasswordReset struct {

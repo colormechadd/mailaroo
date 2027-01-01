@@ -2,7 +2,9 @@ package web
 
 import (
 	"context"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -29,13 +31,148 @@ func emailFromContext(r *http.Request) *models.Email {
 	return e
 }
 
-func forwardedHostMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if host := r.Header.Get("X-Forwarded-Host"); host != "" {
-			r.Host = host
+func parseTrustedProxies(raw []string) ([]*net.IPNet, []string) {
+	var nets []*net.IPNet
+	var invalid []string
+	for _, entry := range raw {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
 		}
-		next.ServeHTTP(w, r)
-	})
+		if _, ipNet, err := net.ParseCIDR(entry); err == nil {
+			nets = append(nets, ipNet)
+			continue
+		}
+		if ip := net.ParseIP(entry); ip != nil {
+			if ip4 := ip.To4(); ip4 != nil {
+				nets = append(nets, &net.IPNet{IP: ip4, Mask: net.CIDRMask(32, 32)})
+			} else {
+				nets = append(nets, &net.IPNet{IP: ip, Mask: net.CIDRMask(128, 128)})
+			}
+			continue
+		}
+		invalid = append(invalid, entry)
+	}
+	return nets, invalid
+}
+
+func ipInNets(ip net.IP, nets []*net.IPNet) bool {
+	if ip == nil {
+		return false
+	}
+	for _, n := range nets {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func peerIPFromRemoteAddr(remoteAddr string) net.IP {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	return net.ParseIP(strings.Trim(host, "[]"))
+}
+
+func isValidHostHeader(host string) bool {
+	if host == "" || len(host) > 255 {
+		return false
+	}
+	for i := 0; i < len(host); i++ {
+		c := host[i]
+		if c <= 0x20 || c >= 0x7f || c == '/' || c == '\\' || c == '@' || c == '?' || c == '#' {
+			return false
+		}
+	}
+	return true
+}
+
+// trustedProxyRealIP safely resolves the client IP from X-Forwarded-For (walking
+// all header lines and comma-separated values right-to-left) or X-Real-IP without
+// trusting spoofable leftmost XFF entries or True-Client-IP.
+// When strictPeers is true (i.e. WEB_TRUSTED_PROXIES was configured), forwarding
+// headers are honored only when the direct TCP peer matches trustedNets (failing
+// closed if trustedNets is empty due to invalid config).
+func (s *Server) trustedProxyRealIP(trustedNets []*net.IPNet, strictPeers bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			peerIP := peerIPFromRemoteAddr(r.RemoteAddr)
+			if strictPeers && !ipInNets(peerIP, trustedNets) {
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			var resolvedIP string
+			if xffVals := r.Header.Values("X-Forwarded-For"); len(xffVals) > 0 {
+			outer:
+				for hIdx := len(xffVals) - 1; hIdx >= 0; hIdx-- {
+					parts := strings.Split(xffVals[hIdx], ",")
+					for i := len(parts) - 1; i >= 0; i-- {
+						candidate := strings.TrimSpace(parts[i])
+						ip := net.ParseIP(candidate)
+						if ip == nil {
+							continue
+						}
+						if strictPeers && ipInNets(ip, trustedNets) {
+							continue
+						}
+						resolvedIP = ip.String()
+						break outer
+					}
+				}
+			} else if xriVals := r.Header.Values("X-Real-IP"); len(xriVals) > 0 {
+				if ip := net.ParseIP(strings.TrimSpace(xriVals[len(xriVals)-1])); ip != nil {
+					resolvedIP = ip.String()
+				}
+			}
+
+			if resolvedIP != "" {
+				r.RemoteAddr = resolvedIP
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// forwardedHostMiddleware applies X-Forwarded-Host only from trusted proxies
+// (reading the rightmost proxy-appended entry) and validates it against host
+// syntax and BaseURL host when configured.
+func (s *Server) forwardedHostMiddleware(trustedNets []*net.IPNet, strictPeers bool) func(http.Handler) http.Handler {
+	var allowedHost string
+	if base := strings.TrimSpace(s.Config.Web.BaseURL); base != "" {
+		if u, err := url.Parse(base); err == nil && u.Host != "" {
+			allowedHost = strings.ToLower(u.Host)
+		}
+	}
+
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strictPeers && !ipInNets(peerIPFromRemoteAddr(r.RemoteAddr), trustedNets) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if vals := r.Header.Values("X-Forwarded-Host"); len(vals) > 0 {
+				var host string
+				for hIdx := len(vals) - 1; hIdx >= 0 && host == ""; hIdx-- {
+					parts := strings.Split(vals[hIdx], ",")
+					for i := len(parts) - 1; i >= 0; i-- {
+						if trimmed := strings.TrimSpace(parts[i]); trimmed != "" {
+							host = trimmed
+							break
+						}
+					}
+				}
+				if isValidHostHeader(host) {
+					if allowedHost == "" || strings.EqualFold(host, allowedHost) {
+						r.Host = host
+					}
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 func (s *Server) securityHeaders(next http.Handler) http.Handler {

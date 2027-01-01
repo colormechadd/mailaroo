@@ -19,6 +19,9 @@ func bootstrapFromConfig(ctx context.Context, database *db.DB, path string, dkim
 	if err != nil {
 		return fmt.Errorf("loading bootstrap config: %w", err)
 	}
+	if len(bootCfg.Domains) > 0 && len(dkimEncKey) == 0 {
+		return fmt.Errorf("MAILAROO_DKIM_ENCRYPTION_KEY is required when bootstrap config defines domains")
+	}
 
 	userIDs := make(map[string]uuid.UUID, len(bootCfg.Users))
 
@@ -129,13 +132,9 @@ func bootstrapFromConfig(ctx context.Context, database *db.DB, path string, dkim
 			return fmt.Errorf("generating DKIM key for %s: %w", d.Domain, err)
 		}
 
-		keyData := der
-		if dkimEncKey != nil {
-			encrypted, err := outbound.EncryptKey(der, dkimEncKey)
-			if err != nil {
-				return fmt.Errorf("encrypting DKIM key for %s: %w", d.Domain, err)
-			}
-			keyData = encrypted
+		keyData, err := outbound.EncryptKey(der, dkimEncKey)
+		if err != nil {
+			return fmt.Errorf("encrypting DKIM key for %s: %w", d.Domain, err)
 		}
 
 		selector := d.Selector

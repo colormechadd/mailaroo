@@ -39,6 +39,15 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, user, mailboxes, uuid.Nil, "all", templates.MailboxContent(uuid.Nil, "all", nil, "", false, nil, nil, ""), "MAILAROO")
 }
 
+func normalizeMailboxFilter(raw, fallback string) string {
+	switch raw {
+	case "mail", "unread", "starred", "archived", "sent", "drafts", "deleted", "quarantined", "search", "all":
+		return raw
+	default:
+		return fallback
+	}
+}
+
 func (s *Server) handleMailboxView(w http.ResponseWriter, r *http.Request) {
 	user := userFromContext(r)
 	mailboxIDStr := chi.URLParam(r, "mailboxID")
@@ -53,10 +62,10 @@ func (s *Server) handleMailboxView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	filter := r.URL.Query().Get("filter")
-	if filter == "" {
-		filter = "mail"
-		canonical := "/mailbox/" + mailboxID.String() + "?filter=mail"
+	rawFilter := r.URL.Query().Get("filter")
+	filter := normalizeMailboxFilter(rawFilter, "mail")
+	if rawFilter == "" || rawFilter != filter {
+		canonical := "/mailbox/" + mailboxID.String() + "?filter=" + filter
 		if r.Header.Get("HX-Request") == "true" {
 			w.Header().Set("HX-Replace-Url", canonical)
 		} else {
@@ -144,10 +153,7 @@ func (s *Server) handleMailboxMore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	filter := r.URL.Query().Get("filter")
-	if filter == "" {
-		filter = "all"
-	}
+	filter := normalizeMailboxFilter(r.URL.Query().Get("filter"), "all")
 
 	category := r.URL.Query().Get("category")
 
@@ -170,9 +176,9 @@ func (s *Server) handleMailboxMore(w http.ResponseWriter, r *http.Request) {
 	var loadMoreURL string
 	if hasMore {
 		last := emails[len(emails)-1]
-		loadMoreURL = "/mailbox/" + mailboxID.String() + "/more?filter=" + filter + "&cursor=" + templates.EncodeCursor(last.ReceiveDatetime, last.ID)
+		loadMoreURL = "/mailbox/" + mailboxID.String() + "/more?filter=" + url.QueryEscape(filter) + "&cursor=" + templates.EncodeCursor(last.ReceiveDatetime, last.ID)
 		if category != "" {
-			loadMoreURL += "&category=" + category
+			loadMoreURL += "&category=" + url.QueryEscape(category)
 		}
 	}
 	var contacts map[string]*models.Contact

@@ -1,6 +1,8 @@
 package web
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -137,6 +139,10 @@ func (s *Server) handleFilterRuleUpdate(w http.ResponseWriter, r *http.Request) 
 	rule.ID = ruleID
 
 	if err := s.DB.UpdateFilterRule(r.Context(), rule); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "Not found", http.StatusNotFound)
+			return
+		}
 		s.logger.Error("failed to update filter rule", "rule_id", ruleID, "error", err)
 		http.Error(w, "Internal error", http.StatusInternalServerError)
 		return

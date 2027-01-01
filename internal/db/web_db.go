@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -30,19 +31,26 @@ type UserAuthStore interface {
 	CreateWebmailSession(ctx context.Context, userID uuid.UUID, token string, remoteIP, userAgent string, expires time.Time) error
 	GetWebmailSession(ctx context.Context, token string) (*models.WebmailSession, error)
 	ExpireWebmailSession(ctx context.Context, token string) error
+	ExpireAllWebmailSessionsForUser(ctx context.Context, userID uuid.UUID, exceptToken string) error
 	ListActiveSessions(ctx context.Context, userID uuid.UUID) ([]models.WebmailSession, error)
 	ExpireWebmailSessionByID(ctx context.Context, sessionID, userID uuid.UUID) error
 	CreatePasswordReset(ctx context.Context, userID uuid.UUID, token string, expires time.Time) error
 	GetPasswordResetByToken(ctx context.Context, token string) (*models.PasswordReset, error)
 	DeletePasswordReset(ctx context.Context, token string) error
+	DeletePasswordResetsForUser(ctx context.Context, userID uuid.UUID) error
 	UpdateUserPassword(ctx context.Context, userID uuid.UUID, passwordHash string) error
 	UpdateUserRecoveryEmail(ctx context.Context, userID uuid.UUID, email string) error
 	CreateTOTPPending(ctx context.Context, userID uuid.UUID, token string, expires time.Time) error
 	GetTOTPPendingByToken(ctx context.Context, token string) (*models.TOTPPending, error)
+	ConsumeTOTPPending(ctx context.Context, token string) (*models.TOTPPending, error)
+	IncrementTOTPPendingFailure(ctx context.Context, token string, maxAttempts int) (bool, error)
 	DeleteTOTPPending(ctx context.Context, token string) error
+	DeleteTOTPPendingForUser(ctx context.Context, userID uuid.UUID) error
 	SaveTOTPSetup(ctx context.Context, userID uuid.UUID, secret string, hashedCodes []string) error
 	DisableTOTP(ctx context.Context, userID uuid.UUID) error
+	RecordTOTPStep(ctx context.Context, userID uuid.UUID, step int64) (bool, error)
 	RemoveTOTPBackupCode(ctx context.Context, userID uuid.UUID, index int) error
+	ConsumeTOTPBackupCode(ctx context.Context, userID uuid.UUID, matchedHash string) (bool, error)
 	RegenerateTOTPBackupCodes(ctx context.Context, userID uuid.UUID, hashedCodes []string) error
 	UpdateUserCustomCSS(ctx context.Context, userID uuid.UUID, css string) error
 }
@@ -150,6 +158,24 @@ func (db *DB) ExpireWebmailSession(ctx context.Context, token string) error {
 	return err
 }
 
+func (db *DB) ExpireAllWebmailSessionsForUser(ctx context.Context, userID uuid.UUID, exceptToken string) error {
+	now := time.Now().UTC()
+	if exceptToken != "" {
+		_, err := db.ExecContext(ctx, db.Rebind(`
+			UPDATE webmail_session
+			SET expires_datetime = ?
+			WHERE user_id = ? AND token <> ? AND expires_datetime > ?
+		`), now, userID, exceptToken, now)
+		return err
+	}
+	_, err := db.ExecContext(ctx, db.Rebind(`
+		UPDATE webmail_session
+		SET expires_datetime = ?
+		WHERE user_id = ? AND expires_datetime > ?
+	`), now, userID, now)
+	return err
+}
+
 func (db *DB) ListActiveSessions(ctx context.Context, userID uuid.UUID) ([]models.WebmailSession, error) {
 	var sessions []models.WebmailSession
 	err := db.SelectContext(ctx, &sessions, db.Rebind(`
@@ -168,7 +194,7 @@ func (db *DB) ExpireWebmailSessionByID(ctx context.Context, sessionID, userID uu
 
 func (db *DB) GetUserByID(ctx context.Context, id uuid.UUID) (*models.User, error) {
 	var user models.User
-	err := db.GetContext(ctx, &user, db.Rebind(`SELECT id, username, password_hash, recovery_email, is_active, is_admin, totp_enabled, totp_secret, totp_backup_codes, custom_css FROM "user" WHERE id = ?`), id)
+	err := db.GetContext(ctx, &user, db.Rebind(`SELECT id, username, password_hash, recovery_email, is_active, is_admin, totp_enabled, totp_secret, totp_backup_codes, last_totp_step, custom_css FROM "user" WHERE id = ?`), id)
 	return &user, err
 }
 
@@ -777,6 +803,11 @@ func (db *DB) DeletePasswordReset(ctx context.Context, token string) error {
 	return err
 }
 
+func (db *DB) DeletePasswordResetsForUser(ctx context.Context, userID uuid.UUID) error {
+	_, err := db.ExecContext(ctx, db.Rebind(`DELETE FROM password_reset WHERE user_id = ?`), userID)
+	return err
+}
+
 func (db *DB) UpdateUserPassword(ctx context.Context, userID uuid.UUID, passwordHash string) error {
 	_, err := db.ExecContext(ctx, db.Rebind(`
 		UPDATE "user"
@@ -788,8 +819,8 @@ func (db *DB) UpdateUserPassword(ctx context.Context, userID uuid.UUID, password
 
 func (db *DB) CreateTOTPPending(ctx context.Context, userID uuid.UUID, token string, expires time.Time) error {
 	_, err := db.ExecContext(ctx, db.Rebind(`
-		INSERT INTO totp_pending (id, user_id, token, expires_datetime, create_datetime)
-		VALUES (?, ?, ?, ?, ?)
+		INSERT INTO totp_pending (id, user_id, token, expires_datetime, create_datetime, failed_attempts)
+		VALUES (?, ?, ?, ?, ?, 0)
 	`), uuid.Must(uuid.NewV7()), userID, token, expires.UTC(), time.Now().UTC())
 	return err
 }
@@ -797,15 +828,83 @@ func (db *DB) CreateTOTPPending(ctx context.Context, userID uuid.UUID, token str
 func (db *DB) GetTOTPPendingByToken(ctx context.Context, token string) (*models.TOTPPending, error) {
 	var p models.TOTPPending
 	err := db.GetContext(ctx, &p, db.Rebind(`
-		SELECT id, user_id, token, expires_datetime
+		SELECT id, user_id, token, expires_datetime, failed_attempts
 		FROM totp_pending
 		WHERE token = ? AND expires_datetime > ?
 	`), token, time.Now().UTC())
 	return &p, err
 }
 
+// ConsumeTOTPPending atomically verifies and deletes a pending TOTP login token
+// so concurrent requests cannot mint multiple sessions from one token.
+func (db *DB) ConsumeTOTPPending(ctx context.Context, token string) (*models.TOTPPending, error) {
+	var p models.TOTPPending
+	err := db.WithTx(ctx, func(tx *sqlx.Tx) error {
+		selectSQL := `SELECT id, user_id, token, expires_datetime, failed_attempts FROM totp_pending WHERE token = ? AND expires_datetime > ?`
+		if !db.IsSQLite() {
+			selectSQL += ` FOR UPDATE`
+		}
+		if err := tx.GetContext(ctx, &p, tx.Rebind(selectSQL), token, time.Now().UTC()); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, tx.Rebind(`DELETE FROM totp_pending WHERE token = ?`), token)
+		if err != nil {
+			return err
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			return sql.ErrNoRows
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+// IncrementTOTPPendingFailure increments the failed attempt counter for a pending
+// TOTP token and deletes it once maxAttempts is reached. Returns revoked=true if
+// the token was deleted or no longer exists.
+func (db *DB) IncrementTOTPPendingFailure(ctx context.Context, token string, maxAttempts int) (bool, error) {
+	var revoked bool
+	err := db.WithTx(ctx, func(tx *sqlx.Tx) error {
+		var attempts int
+		selectSQL := `SELECT failed_attempts FROM totp_pending WHERE token = ?`
+		if !db.IsSQLite() {
+			selectSQL += ` FOR UPDATE`
+		}
+		if err := tx.GetContext(ctx, &attempts, tx.Rebind(selectSQL), token); err != nil {
+			if err == sql.ErrNoRows {
+				revoked = true
+				return nil
+			}
+			return err
+		}
+		attempts++
+		if attempts >= maxAttempts {
+			if _, err := tx.ExecContext(ctx, tx.Rebind(`DELETE FROM totp_pending WHERE token = ?`), token); err != nil {
+				return err
+			}
+			revoked = true
+			return nil
+		}
+		_, err := tx.ExecContext(ctx, tx.Rebind(`UPDATE totp_pending SET failed_attempts = ? WHERE token = ?`), attempts, token)
+		return err
+	})
+	return revoked, err
+}
+
 func (db *DB) DeleteTOTPPending(ctx context.Context, token string) error {
 	_, err := db.ExecContext(ctx, db.Rebind(`DELETE FROM totp_pending WHERE token = ?`), token)
+	return err
+}
+
+func (db *DB) DeleteTOTPPendingForUser(ctx context.Context, userID uuid.UUID) error {
+	_, err := db.ExecContext(ctx, db.Rebind(`DELETE FROM totp_pending WHERE user_id = ?`), userID)
 	return err
 }
 
@@ -830,7 +929,7 @@ func (db *DB) SaveTOTPSetup(ctx context.Context, userID uuid.UUID, secret string
 	}
 	_, err = db.ExecContext(ctx, db.Rebind(`
 		UPDATE "user"
-		SET totp_enabled = TRUE, totp_secret = ?, totp_backup_codes = ?
+		SET totp_enabled = TRUE, totp_secret = ?, totp_backup_codes = ?, last_totp_step = 0
 		WHERE id = ?
 	`), secret, encoded, userID)
 	return err
@@ -843,26 +942,90 @@ func (db *DB) DisableTOTP(ctx context.Context, userID uuid.UUID) error {
 	}
 	_, err = db.ExecContext(ctx, db.Rebind(`
 		UPDATE "user"
-		SET totp_enabled = FALSE, totp_secret = NULL, totp_backup_codes = ?
+		SET totp_enabled = FALSE, totp_secret = NULL, totp_backup_codes = ?, last_totp_step = 0
 		WHERE id = ?
 	`), emptyCodes, userID)
 	return err
 }
 
-func (db *DB) RemoveTOTPBackupCode(ctx context.Context, userID uuid.UUID, index int) error {
-	var codes models.StringArray
-	if err := db.GetContext(ctx, &codes, db.Rebind(`SELECT totp_backup_codes FROM "user" WHERE id = ?`), userID); err != nil {
-		return err
-	}
-	if index >= 0 && index < len(codes) {
-		codes = append(codes[:index], codes[index+1:]...)
-	}
-	encoded, err := db.encodeStringArray(codes)
+// RecordTOTPStep atomically advances last_totp_step if step is strictly greater
+// than the previously accepted step, preventing TOTP code replay.
+func (db *DB) RecordTOTPStep(ctx context.Context, userID uuid.UUID, step int64) (bool, error) {
+	res, err := db.ExecContext(ctx, db.Rebind(`
+		UPDATE "user"
+		SET last_totp_step = ?
+		WHERE id = ? AND last_totp_step < ?
+	`), step, userID, step)
 	if err != nil {
-		return err
+		return false, err
 	}
-	_, err = db.ExecContext(ctx, db.Rebind(`UPDATE "user" SET totp_backup_codes = ? WHERE id = ?`), encoded, userID)
-	return err
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return affected == 1, nil
+}
+
+func (db *DB) RemoveTOTPBackupCode(ctx context.Context, userID uuid.UUID, index int) error {
+	return db.WithTx(ctx, func(tx *sqlx.Tx) error {
+		var codes models.StringArray
+		selectSQL := `SELECT totp_backup_codes FROM "user" WHERE id = ?`
+		if !db.IsSQLite() {
+			selectSQL += ` FOR UPDATE`
+		}
+		if err := tx.GetContext(ctx, &codes, tx.Rebind(selectSQL), userID); err != nil {
+			return err
+		}
+		if index >= 0 && index < len(codes) {
+			codes = append(codes[:index], codes[index+1:]...)
+		}
+		encoded, err := db.encodeStringArray(codes)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, tx.Rebind(`UPDATE "user" SET totp_backup_codes = ? WHERE id = ?`), encoded, userID)
+		return err
+	})
+}
+
+// ConsumeTOTPBackupCode atomically removes matchedHash from a user's backup
+// codes inside a transaction. Returns consumed=false if the hash was already used.
+func (db *DB) ConsumeTOTPBackupCode(ctx context.Context, userID uuid.UUID, matchedHash string) (bool, error) {
+	if matchedHash == "" {
+		return false, nil
+	}
+	var consumed bool
+	err := db.WithTx(ctx, func(tx *sqlx.Tx) error {
+		var codes models.StringArray
+		selectSQL := `SELECT totp_backup_codes FROM "user" WHERE id = ?`
+		if !db.IsSQLite() {
+			selectSQL += ` FOR UPDATE`
+		}
+		if err := tx.GetContext(ctx, &codes, tx.Rebind(selectSQL), userID); err != nil {
+			return err
+		}
+		idx := -1
+		for i, c := range codes {
+			if c == matchedHash {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return nil
+		}
+		codes = append(codes[:idx], codes[idx+1:]...)
+		encoded, err := db.encodeStringArray(codes)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, tx.Rebind(`UPDATE "user" SET totp_backup_codes = ? WHERE id = ?`), encoded, userID); err != nil {
+			return err
+		}
+		consumed = true
+		return nil
+	})
+	return consumed, err
 }
 
 func (db *DB) RegenerateTOTPBackupCodes(ctx context.Context, userID uuid.UUID, hashedCodes []string) error {

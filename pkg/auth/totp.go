@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
@@ -20,7 +21,36 @@ func GenerateTOTPKey(username, issuer string) (*otp.Key, error) {
 }
 
 func ValidateTOTPCode(code, secret string) bool {
-	return totp.Validate(code, secret)
+	_, ok := ValidateTOTPCodeStep(code, secret)
+	return ok
+}
+
+// ValidateTOTPCodeStep validates a 6-digit TOTP code across a +/-1 30-second
+// skew window and returns the matched 30-second time step so callers can
+// enforce replay protection.
+func ValidateTOTPCodeStep(code, secret string) (int64, bool) {
+	return ValidateTOTPCodeStepAt(code, secret, time.Now())
+}
+
+// ValidateTOTPCodeStepAt validates a TOTP code relative to now.
+func ValidateTOTPCodeStepAt(code, secret string, now time.Time) (int64, bool) {
+	code = strings.TrimSpace(code)
+	const period = 30
+	baseStep := now.Unix() / period
+	for _, offset := range []int64{-1, 0, 1} {
+		step := baseStep + offset
+		t := time.Unix(step*period, 0)
+		ok, err := totp.ValidateCustom(code, secret, t, totp.ValidateOpts{
+			Period:    period,
+			Skew:      0,
+			Digits:    otp.DigitsSix,
+			Algorithm: otp.AlgorithmSHA1,
+		})
+		if err == nil && ok {
+			return step, true
+		}
+	}
+	return 0, false
 }
 
 // GenerateBackupCodes returns plain (shown once) and hashed (stored) backup codes.
@@ -51,6 +81,15 @@ func VerifyBackupCode(input string, hashes []string) int {
 		}
 	}
 	return -1
+}
+
+// VerifyBackupCodeHash checks input against hashed codes and returns the matching hash, or "".
+func VerifyBackupCodeHash(input string, hashes []string) string {
+	idx := VerifyBackupCode(input, hashes)
+	if idx < 0 {
+		return ""
+	}
+	return hashes[idx]
 }
 
 func normalizeBackupCode(code string) string {

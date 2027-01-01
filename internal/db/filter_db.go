@@ -122,7 +122,7 @@ func (db *DB) CreateFilterRule(ctx context.Context, rule *models.FilterRule) err
 
 func (db *DB) UpdateFilterRule(ctx context.Context, rule *models.FilterRule) error {
 	return db.WithTx(ctx, func(tx *sqlx.Tx) error {
-		_, err := tx.ExecContext(ctx, tx.Rebind(`
+		res, err := tx.ExecContext(ctx, tx.Rebind(`
 			UPDATE mailbox_filter_rule SET
 				name = ?,
 				priority = ?,
@@ -135,6 +135,13 @@ func (db *DB) UpdateFilterRule(ctx context.Context, rule *models.FilterRule) err
 		`), rule.Name, rule.Priority, rule.IsActive, rule.MatchAll, rule.Action, rule.StopProcessing, time.Now().UTC(), rule.ID, rule.MailboxID)
 		if err != nil {
 			return err
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			return sql.ErrNoRows
 		}
 
 		if _, err := tx.ExecContext(ctx, tx.Rebind(`DELETE FROM mailbox_filter_condition WHERE rule_id = ?`), rule.ID); err != nil {

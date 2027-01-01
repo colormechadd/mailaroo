@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/mail"
 	"strings"
+	"time"
 
 	"github.com/colormechadd/mailaroo/pkg/auth"
 	"github.com/colormechadd/mailaroo/templates"
@@ -170,6 +171,11 @@ func (s *Server) handleUpdateDisplayName(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	user := userFromContext(r)
+	if s.credLimiters != nil && !s.credLimiters.Allow(user.ID.String()) {
+		http.Error(w, "Too many attempts, please try again later", http.StatusTooManyRequests)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 
 	currentPassword := r.FormValue("current_password")
 	newPassword := r.FormValue("new_password")
@@ -177,6 +183,10 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 
 	if newPassword == "" || len(newPassword) < 8 {
 		templates.ChangePasswordMessage("New password must be at least 8 characters.", true).Render(r.Context(), w)
+		return
+	}
+	if len(newPassword) > auth.MaxPasswordBytes {
+		templates.ChangePasswordMessage("New password is too long.", true).Render(r.Context(), w)
 		return
 	}
 	if newPassword != confirmPassword {
@@ -203,12 +213,50 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Rotate the current session token and revoke all other sessions, reset tokens, and pending TOTP logins.
+	newToken := generateToken()
+	expSeconds := s.Config.Web.SessionExpirationSeconds
+	if expSeconds <= 0 {
+		expSeconds = 86400 * 30
+	}
+	expires := time.Now().Add(time.Duration(expSeconds) * time.Second)
+	if err := s.DB.CreateWebmailSession(r.Context(), user.ID, newToken, r.RemoteAddr, r.UserAgent(), expires); err != nil {
+		s.logger.Error("failed to rotate session after password change", "user_id", user.ID, "error", err)
+	} else {
+		http.SetCookie(w, &http.Cookie{
+			Name:     "mailaroo_session",
+			Value:    newToken,
+			Expires:  expires,
+			HttpOnly: true,
+			Secure:   s.secureCookies,
+			SameSite: http.SameSiteStrictMode,
+			Path:     "/",
+		})
+		if err := s.DB.ExpireAllWebmailSessionsForUser(r.Context(), user.ID, newToken); err != nil {
+			s.logger.Error("failed to expire other sessions after password change", "user_id", user.ID, "error", err)
+		}
+	}
+	if err := s.DB.DeletePasswordResetsForUser(r.Context(), user.ID); err != nil {
+		s.logger.Error("failed to clear password reset tokens after password change", "user_id", user.ID, "error", err)
+	}
+	if err := s.DB.DeleteTOTPPendingForUser(r.Context(), user.ID); err != nil {
+		s.logger.Error("failed to clear pending TOTP tokens after password change", "user_id", user.ID, "error", err)
+	}
+	if s.Hub != nil {
+		s.Hub.DisconnectUser(user.ID)
+	}
+
 	s.logger.Info("password changed", "user_id", user.ID)
 	templates.ChangePasswordMessage("Password updated successfully.", false).Render(r.Context(), w)
 }
 
 func (s *Server) handleUserUpdateRecoveryEmail(w http.ResponseWriter, r *http.Request) {
 	user := userFromContext(r)
+	if s.credLimiters != nil && !s.credLimiters.Allow(user.ID.String()) {
+		http.Error(w, "Too many attempts, please try again later", http.StatusTooManyRequests)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 
 	currentPassword := r.FormValue("current_password")
 	email := strings.TrimSpace(r.FormValue("recovery_email"))

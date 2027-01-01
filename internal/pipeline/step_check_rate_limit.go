@@ -2,10 +2,26 @@ package pipeline
 
 import (
 	"context"
+	"net"
 	"time"
 
 	"golang.org/x/time/rate"
 )
+
+const maxRateLimitEntries = 50000
+
+// rateLimitKey normalizes IPv4/IPv6 addresses for rate-limit accounting.
+// IPv6 clients are bucketed by /64 prefix to prevent trivial rotation bypasses
+// and unbounded memory growth from a single /64 allocation.
+func rateLimitKey(ip net.IP) string {
+	if ip == nil {
+		return ""
+	}
+	if ip4 := ip.To4(); ip4 != nil {
+		return ip4.String()
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+}
 
 func CheckRateLimit(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepStatus, any, error) {
 	if ictx.RemoteIP == nil || ictx.RemoteIP.IsLoopback() {
@@ -17,29 +33,47 @@ func CheckRateLimit(ctx context.Context, p *Pipeline, ictx *IngestionContext) (S
 		return StatusSkipped, nil, nil
 	}
 
-	ip := ictx.RemoteIP.String()
+	ip := rateLimitKey(ictx.RemoteIP)
 
 	p.mu.Lock()
-	p.limiterLastSeen[ip] = time.Now()
-
-	p.cleanupTick++
-	if p.cleanupTick >= limiterCleanupInterval {
-		p.cleanupTick = 0
-		threshold := time.Now().Add(-limiterStaleAge)
-		for k, last := range p.limiterLastSeen {
-			if last.Before(threshold) {
-				delete(p.limiters, k)
-				delete(p.limiterLastSeen, k)
-				delete(p.violations, k)
+	now := time.Now()
+	limiter, ok := p.limiters[ip]
+	if ok {
+		p.limiterLastSeen[ip] = now
+	} else {
+		p.cleanupTick++
+		if p.cleanupTick >= limiterCleanupInterval || len(p.limiters) >= maxRateLimitEntries {
+			p.cleanupTick = 0
+			threshold := now.Add(-limiterStaleAge)
+			for k, last := range p.limiterLastSeen {
+				if last.Before(threshold) {
+					delete(p.limiters, k)
+					delete(p.limiterLastSeen, k)
+					delete(p.violations, k)
+				}
+			}
+			// Hard cap: evict oldest entry if still full
+			if len(p.limiters) >= maxRateLimitEntries {
+				var oldestKey string
+				var oldestTime time.Time
+				for k, last := range p.limiterLastSeen {
+					if oldestKey == "" || last.Before(oldestTime) {
+						oldestKey = k
+						oldestTime = last
+					}
+				}
+				if oldestKey != "" {
+					delete(p.limiters, oldestKey)
+					delete(p.limiterLastSeen, oldestKey)
+					delete(p.violations, oldestKey)
+				}
 			}
 		}
-	}
 
-	limiter, ok := p.limiters[ip]
-	if !ok {
 		r := rate.Every(time.Minute / time.Duration(rc.SMTPConnectionsPerMinute))
 		limiter = rate.NewLimiter(r, rc.SMTPConnectionsPerMinute)
 		p.limiters[ip] = limiter
+		p.limiterLastSeen[ip] = now
 	}
 	p.mu.Unlock()
 

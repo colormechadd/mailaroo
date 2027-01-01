@@ -412,7 +412,8 @@ CREATE TABLE public.totp_pending (
     user_id uuid NOT NULL,
     token text NOT NULL,
     expires_datetime timestamp with time zone NOT NULL,
-    create_datetime timestamp with time zone DEFAULT CURRENT_TIMESTAMP
+    create_datetime timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
+    failed_attempts integer DEFAULT 0 NOT NULL
 );
 
 
@@ -431,6 +432,7 @@ CREATE TABLE public."user" (
     totp_enabled boolean DEFAULT false NOT NULL,
     totp_secret text,
     totp_backup_codes text[] DEFAULT '{}'::text[] NOT NULL,
+    last_totp_step bigint DEFAULT 0 NOT NULL,
     recovery_email text DEFAULT ''::text NOT NULL,
     custom_css text DEFAULT ''::text NOT NULL
 );
@@ -1196,4 +1198,7 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260524000001'),
     ('20260530000001'),
     ('20260703000000'),
-    ('20260703000001');
+    ('20260703000001'),
+    ('20260718000000'),
+    ('20260718000001'),
+    ('20270101000000');

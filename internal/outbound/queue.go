@@ -5,10 +5,16 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/colormechadd/mailaroo/pkg/models"
 	"github.com/google/uuid"
+)
+
+const (
+	maxConcurrentDeliveries = 4
+	perJobDeliveryTimeout   = 2 * time.Minute
 )
 
 // QueueDB is the subset of database operations needed by the delivery worker.
@@ -62,9 +68,44 @@ func (q *Queue) process(ctx context.Context) {
 		q.logger.Error("failed to claim outbound jobs", "error", err)
 		return
 	}
-	for _, job := range jobs {
-		q.deliver(ctx, job)
+	if len(jobs) == 0 {
+		return
 	}
+
+	redeferUnstarted := func(unstartedJobs []models.OutboundJob) {
+		redeferCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		now := time.Now().UTC()
+		for _, unstarted := range unstartedJobs {
+			if err := q.db.UpdateOutboundJobDeferred(redeferCtx, unstarted.ID, "server shutdown before delivery attempt", unstarted.AttemptCount, now); err != nil {
+				q.logger.Error("failed to re-defer unstarted outbound job on shutdown", "job_id", unstarted.ID, "error", err)
+			}
+		}
+	}
+
+	sem := make(chan struct{}, maxConcurrentDeliveries)
+	var wg sync.WaitGroup
+	for i, job := range jobs {
+		if ctx.Err() != nil {
+			redeferUnstarted(jobs[i:])
+			wg.Wait()
+			return
+		}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			redeferUnstarted(jobs[i:])
+			wg.Wait()
+			return
+		}
+		wg.Add(1)
+		go func(j models.OutboundJob) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			q.deliver(ctx, j)
+		}(job)
+	}
+	wg.Wait()
 }
 
 // bounceAddress builds the SMTP MAIL FROM for an outbound job.
@@ -79,14 +120,20 @@ func bounceAddress(fromAddress string, jobID uuid.UUID) string {
 func (q *Queue) deliver(ctx context.Context, job models.OutboundJob) {
 	attemptNumber := job.AttemptCount + 1
 	mailFrom := bounceAddress(job.FromAddress, job.ID)
-	serverResp, err := q.mta.SendWithResponse(mailFrom, job.Recipients, job.RawMessage)
+	deliverCtx, cancel := context.WithTimeout(ctx, perJobDeliveryTimeout)
+	defer cancel()
+
+	serverResp, err := q.mta.SendWithResponseContext(deliverCtx, mailFrom, job.Recipients, job.RawMessage)
+	dbCtx, dbCancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer dbCancel()
+
 	if err != nil {
 		errStr := err.Error()
 		if attemptNumber >= job.MaxAttempts {
-			if dbErr := q.db.UpdateOutboundJobFailed(ctx, job.ID, errStr); dbErr != nil {
+			if dbErr := q.db.UpdateOutboundJobFailed(dbCtx, job.ID, errStr); dbErr != nil {
 				q.logger.Error("failed to mark job as FAILED", "job_id", job.ID, "error", dbErr)
 			}
-			q.recordAttempt(ctx, job.ID, attemptNumber, "FAILED", &errStr)
+			q.recordAttempt(dbCtx, job.ID, attemptNumber, "FAILED", &errStr)
 			q.logger.Warn("outbound job permanently failed", "job_id", job.ID, "attempts", attemptNumber, "error", err)
 			return
 		}
@@ -96,18 +143,18 @@ func (q *Queue) deliver(ctx context.Context, job models.OutboundJob) {
 			delayIdx = len(retryDelays) - 1
 		}
 		nextAttemptAt := time.Now().Add(retryDelays[delayIdx])
-		if dbErr := q.db.UpdateOutboundJobDeferred(ctx, job.ID, errStr, attemptNumber, nextAttemptAt); dbErr != nil {
-				q.logger.Error("failed to mark job as DEFERRED", "job_id", job.ID, "error", dbErr)
-			}
-			q.recordAttempt(ctx, job.ID, attemptNumber, "DEFERRED", &errStr)
-			q.logger.Warn("outbound job deferred", "job_id", job.ID, "attempt", attemptNumber, "next_attempt_at", nextAttemptAt, "error", err)
+		if dbErr := q.db.UpdateOutboundJobDeferred(dbCtx, job.ID, errStr, attemptNumber, nextAttemptAt); dbErr != nil {
+			q.logger.Error("failed to mark job as DEFERRED", "job_id", job.ID, "error", dbErr)
+		}
+		q.recordAttempt(dbCtx, job.ID, attemptNumber, "DEFERRED", &errStr)
+		q.logger.Warn("outbound job deferred", "job_id", job.ID, "attempt", attemptNumber, "next_attempt_at", nextAttemptAt, "error", err)
 		return
 	}
 
-	if dbErr := q.db.UpdateOutboundJobDelivered(ctx, job.ID); dbErr != nil {
+	if dbErr := q.db.UpdateOutboundJobDelivered(dbCtx, job.ID); dbErr != nil {
 		q.logger.Error("failed to mark job as DELIVERED", "job_id", job.ID, "error", dbErr)
 	}
-	q.recordAttempt(ctx, job.ID, attemptNumber, "DELIVERED", &serverResp)
+	q.recordAttempt(dbCtx, job.ID, attemptNumber, "DELIVERED", &serverResp)
 	q.logger.Info("outbound job delivered", "job_id", job.ID, "server_response", serverResp)
 }
 

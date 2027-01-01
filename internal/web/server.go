@@ -24,8 +24,10 @@ type Server struct {
 
 	logger         *slog.Logger
 	loginLimiters  *ipRateLimiter
+	totpLimiters   *ipRateLimiter
 	forgotLimiters *ipRateLimiter
 	resetLimiters  *ipRateLimiter
+	credLimiters   *ipRateLimiter
 	pendingTOTP    *pendingTOTPStore
 	proxyKey       []byte
 	secureCookies  bool
@@ -49,9 +51,11 @@ func NewServer(cfg ServerConfig) *Server {
 	return &Server{
 		ServerConfig:   cfg,
 		logger:         slog.With("service", "web"),
-		loginLimiters:  newIPRateLimiter(time.Minute, 5),
+		loginLimiters:  newIPRateLimiter(time.Minute, 10),
+		totpLimiters:   newIPRateLimiter(time.Minute, 10),
 		forgotLimiters: newIPRateLimiter(time.Minute, 5),
 		resetLimiters:  newIPRateLimiter(time.Minute, 5),
+		credLimiters:   newIPRateLimiter(time.Minute, 5),
 		pendingTOTP:    newPendingTOTPStore(),
 	}
 }
@@ -61,11 +65,17 @@ func (s *Server) Close() {
 	if s.loginLimiters != nil {
 		s.loginLimiters.Close()
 	}
+	if s.totpLimiters != nil {
+		s.totpLimiters.Close()
+	}
 	if s.forgotLimiters != nil {
 		s.forgotLimiters.Close()
 	}
 	if s.resetLimiters != nil {
 		s.resetLimiters.Close()
+	}
+	if s.credLimiters != nil {
+		s.credLimiters.Close()
 	}
 	if s.pendingTOTP != nil {
 		s.pendingTOTP.Close()
@@ -112,11 +122,23 @@ func (s *Server) Routes() http.Handler {
 		})),
 	)
 
+	trustedNets, invalidProxies := parseTrustedProxies(s.Config.Web.TrustedProxies)
+	strictProxyPeers := len(s.Config.Web.TrustedProxies) > 0
+	if len(invalidProxies) > 0 {
+		s.logger.Error("invalid entries in WEB_TRUSTED_PROXIES ignored; peer verification remains strict", "invalid", invalidProxies)
+	}
+	if strictProxyPeers && len(trustedNets) == 0 {
+		s.logger.Error("WEB_TRUSTED_PROXIES contains no valid CIDRs/IPs; forwarding headers will be rejected for all peers")
+	}
+	if s.Config.Web.TrustProxy && !strictProxyPeers {
+		s.logger.Warn("WEB_TRUST_PROXY is enabled without WEB_TRUSTED_PROXIES; configure trusted proxy CIDRs to prevent forwarding-header spoofing")
+	}
+
 	r := chi.NewRouter()
 
 	r.Use(chiMiddleware.RequestID)
 	if s.Config.Web.TrustProxy {
-		r.Use(chiMiddleware.RealIP)
+		r.Use(s.trustedProxyRealIP(trustedNets, strictProxyPeers))
 	}
 	r.Use(s.slogLogger)
 	r.Use(chiMiddleware.Recoverer)
@@ -152,10 +174,10 @@ func (s *Server) Routes() http.Handler {
 	r.Post("/reset-password", s.handleResetPasswordPost)
 	r.Get("/verify-totp", s.handleTOTPVerifyGet)
 	r.Post("/verify-totp", s.handleTOTPVerifyPost)
-	r.Get("/proxy/image", s.handleProxyImage)
 
 	r.Group(func(r chi.Router) {
 		r.Use(s.AuthMiddleware)
+		r.Get("/proxy/image", s.handleProxyImage)
 		r.Get("/", s.handleDashboard)
 		r.Get("/events", s.handleEvents)
 		r.Get("/docs", s.handleDocsIndex)
@@ -260,7 +282,7 @@ func (s *Server) Routes() http.Handler {
 
 	handler := csrfMiddleware(r)
 	if s.Config.Web.TrustProxy {
-		handler = forwardedHostMiddleware(handler)
+		handler = s.forwardedHostMiddleware(trustedNets, strictProxyPeers)(handler)
 	}
 	return handler
 }

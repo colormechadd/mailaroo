@@ -26,32 +26,28 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		remoteIP = r.RemoteAddr
 	}
 
-	if s.loginLimiters.Tokens(remoteIP) < 1 {
+	// Consume a rate-limit token atomically BEFORE running Argon2id to prevent
+	// concurrent TOCTOU bursts from bypassing the limit or triggering OOM.
+	if s.loginLimiters != nil && !s.loginLimiters.Allow(remoteIP) {
 		s.logger.Warn("login rate limited", "ip", remoteIP)
 		http.Error(w, "Too many failed login attempts, please try again later", http.StatusTooManyRequests)
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 	username := r.FormValue("username")
 	password := r.FormValue("password")
 
-	// recordFailure consumes a token from the per-IP limiter and, if exhausted,
-	// returns true to signal that the caller should reject with 429.
-	recordFailure := func() bool {
-		if !s.loginLimiters.Allow(remoteIP) {
-			s.logger.Warn("login rate limited", "ip", remoteIP)
-			http.Error(w, "Too many failed login attempts, please try again later", http.StatusTooManyRequests)
-			return true
-		}
-		return false
+	if len(password) > auth.MaxPasswordBytes {
+		s.logger.Warn("login failed: password exceeds max length", "username", username)
+		templates.LoginPage("Invalid credentials", csrf.Token(r)).Render(r.Context(), w)
+		return
 	}
 
 	user, err := s.DB.GetUserByUsername(r.Context(), username)
 	if err != nil || !user.IsActive {
+		auth.DummyComparePassword()
 		s.logger.Warn("login failed: user not found or inactive", "username", username)
-		if recordFailure() {
-			return
-		}
 		templates.LoginPage("Invalid credentials", csrf.Token(r)).Render(r.Context(), w)
 		return
 	}
@@ -59,9 +55,6 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	match, err := auth.ComparePassword(password, user.PasswordHash)
 	if err != nil || !match {
 		s.logger.Warn("login failed: incorrect password", "username", username)
-		if recordFailure() {
-			return
-		}
 		templates.LoginPage("Invalid credentials", csrf.Token(r)).Render(r.Context(), w)
 		return
 	}
@@ -121,6 +114,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		Name:     "mailaroo_session",
 		Value:    "",
 		Expires:  time.Now().Add(-1 * time.Hour),
+		MaxAge:   -1,
 		HttpOnly: true,
 		Secure:   s.secureCookies,
 		SameSite: http.SameSiteStrictMode,
@@ -140,12 +134,13 @@ func (s *Server) handleForgotPasswordPost(w http.ResponseWriter, r *http.Request
 		remoteIP = r.RemoteAddr
 	}
 
-	if !s.forgotLimiters.Allow(remoteIP) {
+	if s.forgotLimiters != nil && !s.forgotLimiters.Allow(remoteIP) {
 		s.logger.Warn("forgot password rate limited", "ip", remoteIP)
 		http.Error(w, "Too many password reset requests, please try again later", http.StatusTooManyRequests)
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 	username := strings.TrimSpace(r.FormValue("username"))
 
 	user, err := s.DB.GetUserByUsername(r.Context(), username)
@@ -156,6 +151,12 @@ func (s *Server) handleForgotPasswordPost(w http.ResponseWriter, r *http.Request
 
 	if user.RecoveryEmail == "" {
 		s.logger.Warn("password reset requested for user with no recovery email", "username", username)
+		templates.ForgotPasswordPage("", "If that username exists and has a recovery email set, a password reset link has been sent.", csrf.Token(r)).Render(r.Context(), w)
+		return
+	}
+
+	if s.Config.Web.TrustProxy && strings.TrimSpace(s.Config.Web.BaseURL) == "" {
+		s.logger.Error("password reset disabled behind reverse proxy without WEB_BASE_URL configured")
 		templates.ForgotPasswordPage("", "If that username exists and has a recovery email set, a password reset link has been sent.", csrf.Token(r)).Render(r.Context(), w)
 		return
 	}
@@ -205,12 +206,13 @@ func (s *Server) handleResetPasswordPost(w http.ResponseWriter, r *http.Request)
 		remoteIP = r.RemoteAddr
 	}
 
-	if !s.resetLimiters.Allow(remoteIP) {
+	if s.resetLimiters != nil && !s.resetLimiters.Allow(remoteIP) {
 		s.logger.Warn("reset password rate limited", "ip", remoteIP)
 		http.Error(w, "Too many reset attempts, please try again later", http.StatusTooManyRequests)
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 	token := r.FormValue("token")
 	password := r.FormValue("password")
 	confirm := r.FormValue("confirm_password")
@@ -223,6 +225,10 @@ func (s *Server) handleResetPasswordPost(w http.ResponseWriter, r *http.Request)
 		templates.ResetPasswordPage("Password must be at least 8 characters.", token, csrf.Token(r)).Render(r.Context(), w)
 		return
 	}
+	if len(password) > auth.MaxPasswordBytes {
+		templates.ResetPasswordPage("Password is too long.", token, csrf.Token(r)).Render(r.Context(), w)
+		return
+	}
 	if password != confirm {
 		templates.ResetPasswordPage("Passwords do not match.", token, csrf.Token(r)).Render(r.Context(), w)
 		return
@@ -231,6 +237,13 @@ func (s *Server) handleResetPasswordPost(w http.ResponseWriter, r *http.Request)
 	reset, err := s.DB.GetPasswordResetByToken(r.Context(), token)
 	if err != nil {
 		s.logger.Warn("invalid or expired password reset token", "error", err)
+		templates.ResetPasswordPage("Invalid or expired reset token. Please request a new password reset.", token, csrf.Token(r)).Render(r.Context(), w)
+		return
+	}
+
+	user, err := s.DB.GetUserByID(r.Context(), reset.UserID)
+	if err != nil || !user.IsActive {
+		s.logger.Warn("password reset rejected for missing or inactive user", "user_id", reset.UserID)
 		templates.ResetPasswordPage("Invalid or expired reset token. Please request a new password reset.", token, csrf.Token(r)).Render(r.Context(), w)
 		return
 	}
@@ -248,8 +261,18 @@ func (s *Server) handleResetPasswordPost(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if err := s.DB.DeletePasswordReset(r.Context(), token); err != nil {
-		s.logger.Error("failed to delete used password reset token", "error", err)
+	// Revoke all active sessions, sibling reset tokens, pending TOTP tokens, and live SSE streams.
+	if err := s.DB.ExpireAllWebmailSessionsForUser(r.Context(), reset.UserID, ""); err != nil {
+		s.logger.Error("failed to revoke sessions after password reset", "user_id", reset.UserID, "error", err)
+	}
+	if err := s.DB.DeletePasswordResetsForUser(r.Context(), reset.UserID); err != nil {
+		s.logger.Error("failed to delete password reset tokens", "user_id", reset.UserID, "error", err)
+	}
+	if err := s.DB.DeleteTOTPPendingForUser(r.Context(), reset.UserID); err != nil {
+		s.logger.Error("failed to delete pending TOTP tokens after password reset", "user_id", reset.UserID, "error", err)
+	}
+	if s.Hub != nil {
+		s.Hub.DisconnectUser(reset.UserID)
 	}
 
 	s.logger.Info("password reset successful", "user_id", reset.UserID)

@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"fmt"
 	"io"
@@ -11,9 +12,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/colormechadd/mailaroo/internal/netutil"
 	"github.com/emersion/go-message"
 	"github.com/emersion/go-message/mail"
 	"github.com/google/uuid"
+)
+
+const (
+	mxLookupTimeout     = 15 * time.Second
+	smtpDeliveryTimeout = 2 * time.Minute
 )
 
 type Attachment struct {
@@ -51,11 +58,13 @@ type Sender interface {
 }
 
 type MTA struct {
-	logger     *slog.Logger
-	hostname   string
-	relay      string // optional smarthost "host:port"; if set, skip MX lookup
-	dkim       *DKIMSigner
-	requireTLS bool
+	logger      *slog.Logger
+	hostname    string
+	relay       string // optional smarthost "host:port"; if set, skip MX lookup
+	dkim        *DKIMSigner
+	requireTLS  bool
+	dialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+	lookupMX    func(ctx context.Context, domain string) ([]*net.MX, error)
 }
 
 func NewMTA(hostname string, relay string, dkim *DKIMSigner, requireTLS bool) *MTA {
@@ -69,7 +78,15 @@ func NewMTA(hostname string, relay string, dkim *DKIMSigner, requireTLS bool) *M
 	} else {
 		log.Debug("Using MTA host", "host", hostname)
 	}
-	return &MTA{logger: slog.With("service", "outbound"), hostname: hostname, relay: relay, dkim: dkim, requireTLS: requireTLS}
+	return &MTA{
+		logger:      slog.With("service", "outbound"),
+		hostname:    hostname,
+		relay:       relay,
+		dkim:        dkim,
+		requireTLS:  requireTLS,
+		dialContext: netutil.SafeDialContext,
+		lookupMX:    net.DefaultResolver.LookupMX,
+	}
 }
 
 func (m *MTA) BuildMessage(msg Message) (rawBytes []byte, from string, recipients []string, err error) {
@@ -341,9 +358,14 @@ func (m *MTA) Send(from string, to []string, msg []byte) error {
 
 // SendWithResponse delivers a message and returns the SMTP server's response text (e.g. "250 OK").
 func (m *MTA) SendWithResponse(from string, to []string, msg []byte) (string, error) {
+	return m.SendWithResponseContext(context.Background(), from, to, msg)
+}
+
+// SendWithResponseContext delivers a message honoring ctx cancellation and deadlines.
+func (m *MTA) SendWithResponseContext(ctx context.Context, from string, to []string, msg []byte) (string, error) {
 	if m.relay != "" {
 		m.logger.Debug("delivering via relay", "relay", m.relay)
-		return m.deliverToRelay(m.relay, from, to, msg)
+		return m.deliverToRelay(ctx, m.relay, from, to, msg)
 	}
 
 	domains := make(map[string][]string)
@@ -362,7 +384,7 @@ func (m *MTA) SendWithResponse(from string, to []string, msg []byte) (string, er
 		errs     []error
 	)
 	for domain, recipients := range domains {
-		resp, err := m.deliverToDomain(domain, from, recipients, msg)
+		resp, err := m.deliverToDomain(ctx, domain, from, recipients, msg)
 		if err != nil {
 			m.logger.Error("failed to deliver email", "domain", domain, "error", err)
 			errs = append(errs, err)
@@ -375,6 +397,14 @@ func (m *MTA) SendWithResponse(from string, to []string, msg []byte) (string, er
 		return "", fmt.Errorf("failed to deliver to some recipients: %v", errs)
 	}
 	return lastResp, nil
+}
+
+func deliveryDeadline(ctx context.Context) time.Time {
+	d := time.Now().Add(smtpDeliveryTimeout)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(d) {
+		return ctxDeadline
+	}
+	return d
 }
 
 // sendDataCapture sends the DATA command and message body, returning the server's 250 response text.
@@ -402,12 +432,14 @@ func sendDataCapture(c *smtp.Client, data []byte) (string, error) {
 	return fmt.Sprintf("%d %s", code, msg), nil
 }
 
-func (m *MTA) deliverToRelay(address string, from string, to []string, msg []byte) (string, error) {
-	conn, err := net.DialTimeout("tcp", address, 30*time.Second)
+func (m *MTA) deliverToRelay(ctx context.Context, address string, from string, to []string, msg []byte) (string, error) {
+	dialer := &net.Dialer{Timeout: 30 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", address)
 	if err != nil {
 		return "", fmt.Errorf("relay connection failed: %w", err)
 	}
 	defer conn.Close()
+	_ = conn.SetDeadline(deliveryDeadline(ctx))
 
 	host, _, _ := net.SplitHostPort(address)
 	c, err := smtp.NewClient(conn, host)
@@ -421,7 +453,7 @@ func (m *MTA) deliverToRelay(address string, from string, to []string, msg []byt
 	}
 
 	if ok, _ := c.Extension("STARTTLS"); ok {
-		config := &tls.Config{ServerName: host}
+		config := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
 		if err := c.StartTLS(config); err != nil {
 			if m.requireTLS {
 				return "", fmt.Errorf("relay starttls failed and TLS is required: %w", err)
@@ -448,8 +480,15 @@ func (m *MTA) deliverToRelay(address string, from string, to []string, msg []byt
 	return resp, nil
 }
 
-func (m *MTA) deliverToDomain(domain string, from string, to []string, msg []byte) (string, error) {
-	mxs, err := net.LookupMX(domain)
+func (m *MTA) deliverToDomain(ctx context.Context, domain string, from string, to []string, msg []byte) (string, error) {
+	lookupMX := m.lookupMX
+	if lookupMX == nil {
+		lookupMX = net.DefaultResolver.LookupMX
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, mxLookupTimeout)
+	defer cancel()
+
+	mxs, err := lookupMX(lookupCtx, domain)
 	if err != nil {
 		return "", fmt.Errorf("mx lookup failed: %w", err)
 	}
@@ -459,65 +498,78 @@ func (m *MTA) deliverToDomain(domain string, from string, to []string, msg []byt
 
 	var lastErr error
 	for _, mx := range mxs {
-		address := fmt.Sprintf("%s:25", mx.Host)
-		m.logger.Debug("attempting delivery", "mx", address, "domain", domain)
-
-		conn, err := net.DialTimeout("tcp", address, 30*time.Second)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		mxHost := strings.TrimSuffix(mx.Host, ".")
+		resp, err := m.deliverToMX(ctx, domain, mxHost, from, to, msg)
 		if err != nil {
 			lastErr = err
 			continue
 		}
-		defer conn.Close()
-
-		c, err := smtp.NewClient(conn, mx.Host)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		defer c.Close()
-
-		if err := c.Hello(m.hostname); err != nil {
-			lastErr = err
-			continue
-		}
-
-		if ok, _ := c.Extension("STARTTLS"); ok {
-			config := &tls.Config{ServerName: mx.Host}
-			if err := c.StartTLS(config); err != nil {
-				if m.requireTLS {
-					m.logger.Error("starttls failed, skipping MX", "mx", mx.Host, "error", err)
-					lastErr = err
-					continue
-				}
-				m.logger.Error("starttls failed, delivering in plaintext", "mx", mx.Host, "error", err)
-			}
-		} else if m.requireTLS {
-			m.logger.Error("mx does not support STARTTLS, skipping", "mx", mx.Host)
-			lastErr = fmt.Errorf("MX %s does not support STARTTLS and TLS is required", mx.Host)
-			continue
-		}
-
-		if err := c.Mail(from); err != nil {
-			lastErr = err
-			continue
-		}
-
-		for _, rcpt := range to {
-			if err := c.Rcpt(rcpt); err != nil {
-				lastErr = err
-				m.logger.Warn("recipient rejected by server", "mx", mx.Host, "rcpt", rcpt, "error", err)
-			}
-		}
-
-		resp, err := sendDataCapture(c, msg)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-
-		c.Quit()
 		return resp, nil
 	}
 
 	return "", fmt.Errorf("all MX records failed, last error: %w", lastErr)
+}
+
+func (m *MTA) deliverToMX(ctx context.Context, domain, mxHost, from string, to []string, msg []byte) (string, error) {
+	address := net.JoinHostPort(mxHost, "25")
+	m.logger.Debug("attempting delivery", "mx", address, "domain", domain)
+
+	dialFn := m.dialContext
+	if dialFn == nil {
+		dialFn = netutil.SafeDialContext
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	conn, err := dialFn(dialCtx, "tcp", address)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(deliveryDeadline(ctx))
+
+	c, err := smtp.NewClient(conn, mxHost)
+	if err != nil {
+		return "", err
+	}
+	defer c.Close()
+
+	if err := c.Hello(m.hostname); err != nil {
+		return "", err
+	}
+
+	if ok, _ := c.Extension("STARTTLS"); ok {
+		config := &tls.Config{ServerName: mxHost, MinVersion: tls.VersionTLS12}
+		if err := c.StartTLS(config); err != nil {
+			if m.requireTLS {
+				m.logger.Error("starttls failed, skipping MX", "mx", mxHost, "error", err)
+				return "", err
+			}
+			m.logger.Error("starttls failed, delivering in plaintext", "mx", mxHost, "error", err)
+		}
+	} else if m.requireTLS {
+		m.logger.Error("mx does not support STARTTLS, skipping", "mx", mxHost)
+		return "", fmt.Errorf("MX %s does not support STARTTLS and TLS is required", mxHost)
+	}
+
+	if err := c.Mail(from); err != nil {
+		return "", err
+	}
+
+	for _, rcpt := range to {
+		if err := c.Rcpt(rcpt); err != nil {
+			m.logger.Warn("recipient rejected by server", "mx", mxHost, "rcpt", rcpt, "error", err)
+		}
+	}
+
+	resp, err := sendDataCapture(c, msg)
+	if err != nil {
+		return "", err
+	}
+
+	c.Quit()
+	return resp, nil
 }

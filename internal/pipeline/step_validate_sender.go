@@ -4,19 +4,28 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"mime"
 	"net"
 	"net/mail"
 	"strings"
 	"time"
 
 	"github.com/colormechadd/mailaroo/pkg/models"
+	"github.com/emersion/go-message/charset"
 	"github.com/emersion/go-msgauth/dkim"
 	"github.com/emersion/go-msgauth/dmarc"
 	"github.com/zaccone/spf"
 	"golang.org/x/net/publicsuffix"
 )
 
-const dnsLookupTimeout = 5 * time.Second
+var mimeAddressParser = &mail.AddressParser{
+	WordDecoder: &mime.WordDecoder{CharsetReader: charset.Reader},
+}
+
+const (
+	dnsLookupTimeout     = 5 * time.Second
+	maxDKIMVerifications = 5
+)
 
 type dkimResult struct {
 	Domain string
@@ -95,7 +104,7 @@ func lookupDMARC(ctx context.Context, domain string, lookupTXT func(context.Cont
 // a domain that aligns with the RFC5322.From header domain.
 func ValidateSender(ctx context.Context, p *Pipeline, ictx *IngestionContext) (StepStatus, any, error) {
 	envelopeDomain := extractDomain(ictx.FromAddress)
-	headerFromDomain := extractHeaderFromDomain(ictx.RawMessage)
+	headerFromDomain, headerFromInvalid := extractHeaderFrom(ictx.RawMessage)
 
 	// 1. SPF Check (handle null envelope sender for bounces/DSNs cleanly)
 	var (
@@ -119,7 +128,7 @@ func ValidateSender(ctx context.Context, p *Pipeline, ictx *IngestionContext) (S
 	}
 
 	// 2. DKIM Check
-	dkimStatus, dkimResults, _ := checkDKIM(ctx, ictx.RawMessage)
+	dkimStatus, dkimResults, dkimErr := checkDKIM(ctx, ictx.RawMessage)
 	dkimPass := (dkimStatus == StatusPass)
 
 	dkimDetail := make([]any, 0, len(dkimResults))
@@ -138,6 +147,21 @@ func ValidateSender(ctx context.Context, p *Pipeline, ictx *IngestionContext) (S
 	results := map[string]any{
 		"spf":  spfDetail,
 		"dkim": dkimDetail,
+	}
+	if dkimErr != nil {
+		results["dkim_error"] = dkimErr.Error()
+	}
+
+	// Reject/quarantine malformed, multi-header, or multi-address RFC 5322 From headers
+	// so they cannot bypass DMARC alignment checks.
+	if headerFromInvalid != "" {
+		results["dmarc"] = map[string]any{
+			"status": "invalid_from",
+			"error":  headerFromInvalid,
+		}
+		ictx.Quarantined = true
+		ictx.FilterAction = models.FilterActionQuarantine
+		return StatusQuarantined, results, nil
 	}
 
 	// 3. DMARC Check
@@ -159,10 +183,10 @@ func ValidateSender(ctx context.Context, p *Pipeline, ictx *IngestionContext) (S
 		}
 
 		// DMARC alignment: authenticated domain must align with the RFC5322.From domain
-		spfAligned := spfPass && domainsAlign(envelopeDomain, headerFromDomain, dmarcRecord.SPFAlignment)
+		spfAligned := spfPass && domainsAlign(envelopeDomain, dmarcDomain, dmarcRecord.SPFAlignment)
 		dkimAligned := false
 		for _, r := range dkimResults {
-			if r.Pass && domainsAlign(r.Domain, headerFromDomain, dmarcRecord.DKIMAlignment) {
+			if r.Pass && domainsAlign(r.Domain, dmarcDomain, dmarcRecord.DKIMAlignment) {
 				dkimAligned = true
 				break
 			}
@@ -187,12 +211,25 @@ func ValidateSender(ctx context.Context, p *Pipeline, ictx *IngestionContext) (S
 		}
 	}
 
+	if dmarcErr != nil && !errors.Is(dmarcErr, dmarc.ErrNoPolicy) {
+		// Fail closed on transient DMARC lookup/parse errors instead of bypassing DMARC.
+		results["dmarc"] = map[string]any{
+			"status": "error",
+			"error":  errString(dmarcErr),
+		}
+		ictx.Quarantined = true
+		ictx.FilterAction = models.FilterActionQuarantine
+		return StatusQuarantined, results, nil
+	}
+
 	results["dmarc"] = map[string]any{
 		"status": "not_found",
 		"error":  errString(dmarcErr),
 	}
 
-	// No DMARC policy — fall back to traditional SPF/DKIM validation
+	// No DMARC policy published by the domain — fall back to traditional SPF/DKIM
+	// validation so legitimate third-party ESPs (SendGrid, Mailchimp, etc.) sending
+	// on behalf of domains without DMARC are not falsely quarantined.
 	if spfPass || dkimPass {
 		return StatusPass, results, nil
 	}
@@ -206,6 +243,7 @@ func ValidateSender(ctx context.Context, p *Pipeline, ictx *IngestionContext) (S
 func checkDKIM(ctx context.Context, raw []byte) (StepStatus, []dkimResult, error) {
 	r := bytes.NewReader(raw)
 	verifications, err := dkim.VerifyWithOptions(r, &dkim.VerifyOptions{
+		MaxVerifications: maxDKIMVerifications,
 		LookupTXT: func(domain string) ([]string, error) {
 			lctx, cancel := context.WithTimeout(ctx, dnsLookupTimeout)
 			defer cancel()
@@ -213,6 +251,9 @@ func checkDKIM(ctx context.Context, raw []byte) (StepStatus, []dkimResult, error
 		},
 	})
 	if err != nil {
+		if errors.Is(err, dkim.ErrTooManySignatures) {
+			return StatusFail, nil, err
+		}
 		return StatusError, nil, err
 	}
 
@@ -245,24 +286,42 @@ func extractDomain(address string) string {
 	return strings.ToLower(strings.TrimSpace(parts[1]))
 }
 
-// extractHeaderFromDomain parses the RFC5322.From header from the raw message
-// and returns the domain portion in lower case.
-func extractHeaderFromDomain(raw []byte) string {
+// extractHeaderFrom parses the RFC 5322 From header from the raw message.
+// It returns (domain, "") for a valid single-address From header or when no
+// From header is present, and ("", reason) for malformed headers, multiple From
+// headers, multi-address From headers, or blank/malformed From headers.
+func extractHeaderFrom(raw []byte) (string, string) {
+	if len(raw) == 0 {
+		return "", ""
+	}
 	msg, err := mail.ReadMessage(bytes.NewReader(raw))
 	if err != nil {
-		return ""
+		return "", "malformed message headers"
 	}
-	from := msg.Header.Get("From")
+	fromHeaders := msg.Header["From"]
+	if len(fromHeaders) == 0 {
+		return "", ""
+	}
+	if len(fromHeaders) > 1 {
+		return "", "multiple From headers"
+	}
+	from := strings.TrimSpace(fromHeaders[0])
 	if from == "" {
-		return ""
+		return "", "empty From header"
 	}
-	addr, err := mail.ParseAddress(from)
+	addrs, err := mimeAddressParser.ParseList(from)
 	if err != nil {
-		return ""
+		return "", "malformed From header"
 	}
-	parts := strings.Split(addr.Address, "@")
-	if len(parts) != 2 {
-		return ""
+	if len(addrs) == 0 {
+		return "", "empty From header"
 	}
-	return strings.ToLower(strings.TrimSpace(parts[1]))
+	if len(addrs) > 1 {
+		return "", "multiple addresses in From header"
+	}
+	domain := extractDomain(addrs[0].Address)
+	if domain == "" {
+		return "", "invalid From address"
+	}
+	return domain, ""
 }

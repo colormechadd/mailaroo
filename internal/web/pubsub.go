@@ -34,10 +34,28 @@ func (h *Hub) Unsubscribe(userID uuid.UUID, ch chan pipeline.Event) {
 	subs := h.subscribers[userID]
 	for i, sub := range subs {
 		if sub == ch {
-			h.subscribers[userID] = append(subs[:i], subs[i+1:]...)
+			remaining := append(subs[:i], subs[i+1:]...)
+			if len(remaining) == 0 {
+				delete(h.subscribers, userID)
+			} else {
+				h.subscribers[userID] = remaining
+			}
 			close(ch)
 			break
 		}
+	}
+}
+
+// DisconnectUser closes and removes all active SSE subscriptions for userID
+// (used on password reset, password change, or admin deactivation).
+func (h *Hub) DisconnectUser(userID uuid.UUID) {
+	h.mu.Lock()
+	subs := h.subscribers[userID]
+	delete(h.subscribers, userID)
+	h.mu.Unlock()
+
+	for _, ch := range subs {
+		close(ch)
 	}
 }
 
