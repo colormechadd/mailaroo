@@ -8,6 +8,7 @@ import (
 
 	"github.com/colormechadd/mailaroo/internal/db"
 	"github.com/colormechadd/mailaroo/internal/storage"
+	"github.com/google/uuid"
 )
 
 func Run(database db.PurgeDB, store storage.Storage) {
@@ -27,37 +28,47 @@ func Run(database db.PurgeDB, store storage.Storage) {
 		}
 		failed := false
 		if email.StorageKey != "" {
-			if err := store.Delete(ctx, email.StorageKey); err != nil {
-				log.Error("trash purge: failed to delete email body", "email_id", email.ID, "key", email.StorageKey, "error", err)
+			if !deleteBlobIfExists(ctx, store, log, email.ID, "email body", email.StorageKey) {
 				failed = true
 			}
 			if strings.Contains(email.StorageKey, "/processed.eml") {
 				origKey := strings.Replace(email.StorageKey, "/processed.eml", "/original.eml", 1)
-				exists, err := store.Exists(ctx, origKey)
-				if err != nil {
-					log.Error("trash purge: failed to check original email existence", "email_id", email.ID, "key", origKey, "error", err)
+				if !deleteBlobIfExists(ctx, store, log, email.ID, "original email", origKey) {
 					failed = true
-				} else if exists {
-					if err := store.Delete(ctx, origKey); err != nil {
-						log.Error("trash purge: failed to delete original email", "email_id", email.ID, "key", origKey, "error", err)
-						failed = true
-					}
 				}
 			}
 		}
 		for _, key := range attachmentKeys {
-			if err := store.Delete(ctx, key); err != nil {
-				log.Error("trash purge: failed to delete attachment", "email_id", email.ID, "key", key, "error", err)
+			if key == "" {
+				continue
+			}
+			if !deleteBlobIfExists(ctx, store, log, email.ID, "attachment", key) {
 				failed = true
 			}
 		}
 		if failed {
 			continue
 		}
-		if err := database.MarkEmailPurged(ctx, email.ID); err != nil {
-			log.Error("trash purge: failed to mark email purged", "email_id", email.ID, "error", err)
+		if err := database.DeletePurgedEmail(ctx, email.ID); err != nil {
+			log.Error("trash purge: failed to delete purged email", "email_id", email.ID, "error", err)
 		} else {
-			log.Info("trash purge: permanently deleted email storage", "email_id", email.ID)
+			log.Info("trash purge: permanently deleted email", "email_id", email.ID)
 		}
 	}
+}
+
+func deleteBlobIfExists(ctx context.Context, store storage.Storage, log *slog.Logger, emailID uuid.UUID, label, key string) bool {
+	exists, err := store.Exists(ctx, key)
+	if err != nil {
+		log.Error("trash purge: failed to check "+label+" existence", "email_id", emailID, "key", key, "error", err)
+		return false
+	}
+	if !exists {
+		return true
+	}
+	if err := store.Delete(ctx, key); err != nil {
+		log.Error("trash purge: failed to delete "+label, "email_id", emailID, "key", key, "error", err)
+		return false
+	}
+	return true
 }

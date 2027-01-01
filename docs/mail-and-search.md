@@ -28,7 +28,7 @@ Each mailbox you have access to appears in the left sidebar with these views:
 - **Archive** — Messages moved out of your inbox while remaining searchable.
 - **Sent** — Outbound emails sent from addresses linked to this mailbox.
 - **Drafts** — Unsent drafts saved automatically or manually from the composer.
-- **Trash** — Deleted emails. Storage blobs for emails left in Trash are automatically purged after **30 days**.
+- **Trash** — Deleted emails. Emails left in Trash are automatically permanently deleted after **30 days**.
 - **Quarantined** — Messages flagged as suspicious or spam by the [Validation Pipeline](/docs/user/validation-pipeline) or a quarantine filter rule.
 
 > [!NOTE]

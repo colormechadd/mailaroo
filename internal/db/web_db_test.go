@@ -633,7 +633,40 @@ func TestWebDB(t *testing.T) {
 			purgeList, err := db.GetEmailsForPurge(ctx, time.Now().UTC().Add(time.Hour))
 			require.NoError(t, err)
 			assert.NotEmpty(t, purgeList)
-			require.NoError(t, db.MarkEmailPurged(ctx, deletedEmailID))
+			require.NoError(t, db.DeletePurgedEmail(ctx, deletedEmailID))
+			_, err = db.GetEmailByID(ctx, deletedEmailID)
+			assert.Error(t, err)
+
+			// Moving an old (>30d) email to Trash bumps update_datetime so it gets a full 30-day grace period
+			oldEmailID := uuid.Must(uuid.NewV7())
+			require.NoError(t, db.CreateEmail(ctx, &models.Email{
+				ID:              oldEmailID,
+				MailboxID:       mailboxID,
+				MessageID:       "<old-email@example.com>",
+				Subject:         "Old Email",
+				FromAddress:     "sender@example.com",
+				ToAddress:       "me@example.com",
+				StorageKey:      mailboxID.String() + "/" + oldEmailID.String() + "/processed.eml",
+				Size:            50,
+				ReceiveDatetime: time.Now().UTC().AddDate(0, 0, -60),
+				Direction:       models.DirectionInbound,
+				Status:          models.StatusInbox,
+			}))
+			_, err = db.ExecContext(ctx, db.Rebind(`UPDATE email SET update_datetime = ? WHERE id = ?`), time.Now().UTC().AddDate(0, 0, -60), oldEmailID)
+			require.NoError(t, err)
+			require.NoError(t, db.UpdateEmailStatus(ctx, oldEmailID, userID, models.StatusDeleted))
+			purgeAfterSoftDelete, err := db.GetEmailsForPurge(ctx, time.Now().UTC().AddDate(0, 0, -30))
+			require.NoError(t, err)
+			assert.NotContains(t, emailIDs(purgeAfterSoftDelete), oldEmailID)
+
+			// Same check for BulkUpdateEmailStatus
+			_, err = db.ExecContext(ctx, db.Rebind(`UPDATE email SET status = 'INBOX', update_datetime = ? WHERE id = ?`), time.Now().UTC().AddDate(0, 0, -60), oldEmailID)
+			require.NoError(t, err)
+			require.NoError(t, db.BulkUpdateEmailStatus(ctx, []uuid.UUID{oldEmailID}, userID, models.StatusDeleted))
+			purgeAfterBulkDelete, err := db.GetEmailsForPurge(ctx, time.Now().UTC().AddDate(0, 0, -30))
+			require.NoError(t, err)
+			assert.NotContains(t, emailIDs(purgeAfterBulkDelete), oldEmailID)
+			require.NoError(t, db.DeletePurgedEmail(ctx, oldEmailID))
 
 			// Password reset & TOTP pending tokens
 			require.NoError(t, db.CreatePasswordReset(ctx, userID, "reset-tok", time.Now().UTC().Add(time.Hour)))

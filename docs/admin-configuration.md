@@ -76,7 +76,7 @@ MAILAROO stores raw email blobs and attachments outside PostgreSQL using a plugg
 - **Compression** (`MAILAROO_COMPRESSION`): `zstd` (recommended), `gzip`, or `none`.
 
 > [!NOTE]
-> An automatic hourly background worker purges stored blobs for emails that have remained in **Trash** (`DELETED`) for more than 30 days.
+> An automatic hourly background worker permanently deletes emails (and their stored blobs) that have remained in **Trash** (`DELETED`) for more than 30 days.
 
 ## AI Email Classification (Optional)
 

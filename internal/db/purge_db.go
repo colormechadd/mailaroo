@@ -11,7 +11,7 @@ import (
 type PurgeDB interface {
 	GetEmailsForPurge(ctx context.Context, deletedBefore time.Time) ([]models.Email, error)
 	GetAttachmentStorageKeysByEmailID(ctx context.Context, emailID uuid.UUID) ([]string, error)
-	MarkEmailPurged(ctx context.Context, emailID uuid.UUID) error
+	DeletePurgedEmail(ctx context.Context, emailID uuid.UUID) error
 }
 
 func (db *DB) GetEmailsForPurge(ctx context.Context, deletedBefore time.Time) ([]models.Email, error) {
@@ -20,7 +20,6 @@ func (db *DB) GetEmailsForPurge(ctx context.Context, deletedBefore time.Time) ([
 		SELECT id, mailbox_id, storage_key
 		FROM email
 		WHERE status = 'DELETED'
-		  AND purged_datetime IS NULL
 		  AND update_datetime < ?
 	`), deletedBefore.UTC())
 	return emails, err
@@ -34,10 +33,9 @@ func (db *DB) GetAttachmentStorageKeysByEmailID(ctx context.Context, emailID uui
 	return keys, err
 }
 
-func (db *DB) MarkEmailPurged(ctx context.Context, emailID uuid.UUID) error {
-	now := time.Now().UTC()
+func (db *DB) DeletePurgedEmail(ctx context.Context, emailID uuid.UUID) error {
 	_, err := db.ExecContext(ctx, db.Rebind(`
-		UPDATE email SET purged_datetime = ?, update_datetime = ? WHERE id = ?
-	`), now, now, emailID)
+		DELETE FROM email WHERE id = ? AND status = 'DELETED'
+	`), emailID)
 	return err
 }

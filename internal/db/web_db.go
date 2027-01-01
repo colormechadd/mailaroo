@@ -490,7 +490,7 @@ func (db *DB) MarkEmailStarred(ctx context.Context, emailID, userID uuid.UUID, s
 func (db *DB) UpdateEmailStatus(ctx context.Context, emailID, userID uuid.UUID, status models.EmailStatus) error {
 	_, err := db.ExecContext(ctx, db.Rebind(`
 		UPDATE email
-		SET status = ?
+		SET status = ?, update_datetime = ?
 		WHERE id = ?
 		  AND EXISTS (
 		      SELECT 1 FROM mailbox_user mu
@@ -498,7 +498,7 @@ func (db *DB) UpdateEmailStatus(ctx context.Context, emailID, userID uuid.UUID, 
 		        AND mu.user_id = ?
 		        AND mu.is_active = TRUE
 		  )
-	`), status, emailID, userID)
+	`), status, time.Now().UTC(), emailID, userID)
 	return err
 }
 
@@ -550,7 +550,7 @@ func (db *DB) BulkUpdateEmailStatus(ctx context.Context, ids []uuid.UUID, userID
 	}
 	query, args, err := sqlx.In(`
 		UPDATE email
-		SET status = ?
+		SET status = ?, update_datetime = ?
 		WHERE id IN (?)
 		  AND EXISTS (
 		      SELECT 1 FROM mailbox_user mu
@@ -558,7 +558,7 @@ func (db *DB) BulkUpdateEmailStatus(ctx context.Context, ids []uuid.UUID, userID
 		        AND mu.user_id = ?
 		        AND mu.is_active = TRUE
 		  )
-	`, status, ids, userID)
+	`, status, time.Now().UTC(), ids, userID)
 	if err != nil {
 		return err
 	}
