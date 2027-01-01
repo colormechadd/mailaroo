@@ -276,7 +276,7 @@ func TestEmptyTrashHandlerAndButton(t *testing.T) {
 	}
 	handler := srv.Routes()
 
-	// Trash with emails shows Empty Trash button
+	// Trash with emails shows Empty Trash button and loading indicator wiring
 	getReq := httptest.NewRequest(http.MethodGet, "/mailbox/"+stubDB.mailbox.ID.String()+"?filter=deleted", nil)
 	getReq.AddCookie(cookie)
 	getRec := httptest.NewRecorder()
@@ -284,6 +284,10 @@ func TestEmptyTrashHandlerAndButton(t *testing.T) {
 	require.Equal(t, http.StatusOK, getRec.Code)
 	assert.Contains(t, getRec.Body.String(), "Empty Trash")
 	assert.Contains(t, getRec.Body.String(), "/empty-trash")
+	assert.Contains(t, getRec.Body.String(), `hx-indicator="#empty-trash-btn, #empty-trash-overlay"`)
+	assert.Contains(t, getRec.Body.String(), `hx-disabled-elt="this"`)
+	assert.Contains(t, getRec.Body.String(), `id="empty-trash-overlay"`)
+	assert.Contains(t, getRec.Body.String(), "Emptying...")
 
 	var csrfCookie *http.Cookie
 	for _, c := range getRec.Result().Cookies() {
@@ -311,6 +315,7 @@ func TestEmptyTrashHandlerAndButton(t *testing.T) {
 	assert.Contains(t, postRec.Header().Get("HX-Trigger"), "Trash emptied")
 	assert.Contains(t, postRec.Body.String(), "Trash is empty")
 	assert.NotContains(t, postRec.Body.String(), "Empty Trash")
+	assert.NotContains(t, postRec.Body.String(), `id="empty-trash-overlay"`)
 }
 
 func extractMetaCSRF(t *testing.T, body string) string {

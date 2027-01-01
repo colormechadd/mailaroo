@@ -21,6 +21,26 @@ button {
   animation: spin 0.8s linear infinite;
 }
 
+.empty-trash-btn .empty-trash-loading {
+  display: none;
+}
+
+.empty-trash-btn.htmx-request .empty-trash-idle {
+  display: none;
+}
+
+.empty-trash-btn.htmx-request .empty-trash-loading {
+  display: inline-flex;
+}
+
+.empty-trash-overlay {
+  display: none;
+}
+
+.empty-trash-overlay.htmx-request {
+  display: flex;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
