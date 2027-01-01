@@ -21,12 +21,15 @@ import (
 
 type stubBulkWebDB struct {
 	db.WebDB
-	session     *models.WebmailSession
-	user        *models.User
-	mailbox     models.Mailbox
-	statusCalls []models.EmailStatus
-	permIDs     []uuid.UUID
-	permKeys    []string
+	session          *models.WebmailSession
+	user             *models.User
+	mailbox          models.Mailbox
+	emails           []models.Email
+	statusCalls      []models.EmailStatus
+	permIDs          []uuid.UUID
+	permKeys         []string
+	emptyTrashCalled int
+	emptyTrashKeys   []string
 }
 
 func (s *stubBulkWebDB) GetWebmailSession(_ context.Context, token string) (*models.WebmailSession, error) {
@@ -65,8 +68,14 @@ func (s *stubBulkWebDB) BulkPermanentlyDeleteEmails(_ context.Context, ids []uui
 	return s.permKeys, nil
 }
 
+func (s *stubBulkWebDB) EmptyTrash(_ context.Context, _, _ uuid.UUID) ([]string, error) {
+	s.emptyTrashCalled++
+	s.emails = nil
+	return s.emptyTrashKeys, nil
+}
+
 func (s *stubBulkWebDB) SearchEmails(_ context.Context, _, _ uuid.UUID, _ db.EmailFilter, _ int, _ *time.Time, _ *uuid.UUID) ([]models.Email, error) {
-	return nil, nil
+	return s.emails, nil
 }
 
 func (s *stubBulkWebDB) ListContacts(_ context.Context, _ uuid.UUID) ([]models.Contact, error) {
@@ -240,6 +249,68 @@ func TestBulkDeleteInInboxSoftDeletes(t *testing.T) {
 	assert.Equal(t, []models.EmailStatus{models.StatusDeleted}, stubDB.statusCalls)
 	assert.Empty(t, stubDB.permIDs)
 	assert.Empty(t, store.deleted)
+}
+
+func TestEmptyTrashHandlerAndButton(t *testing.T) {
+	processedKey := "mb/t1/processed.eml.zst"
+	originalKey := "mb/t1/original.eml.zst"
+	attKey := "mb/t1/att1.zst"
+
+	blobs := map[string]bool{
+		processedKey: true,
+		originalKey:  true,
+		attKey:       true,
+	}
+	srv, stubDB, store, cookie := newBulkTestServer(t, nil, blobs)
+	stubDB.emptyTrashKeys = []string{processedKey, attKey}
+	stubDB.emails = []models.Email{
+		{
+			ID:              uuid.New(),
+			MailboxID:       stubDB.mailbox.ID,
+			Subject:         "Old spam",
+			FromAddress:     "spam@example.com",
+			ToAddress:       "alice@example.com",
+			ReceiveDatetime: time.Now().UTC(),
+			Status:          models.StatusDeleted,
+		},
+	}
+	handler := srv.Routes()
+
+	// Trash with emails shows Empty Trash button
+	getReq := httptest.NewRequest(http.MethodGet, "/mailbox/"+stubDB.mailbox.ID.String()+"?filter=deleted", nil)
+	getReq.AddCookie(cookie)
+	getRec := httptest.NewRecorder()
+	handler.ServeHTTP(getRec, getReq)
+	require.Equal(t, http.StatusOK, getRec.Code)
+	assert.Contains(t, getRec.Body.String(), "Empty Trash")
+	assert.Contains(t, getRec.Body.String(), "/empty-trash")
+
+	var csrfCookie *http.Cookie
+	for _, c := range getRec.Result().Cookies() {
+		if strings.Contains(c.Name, "csrf") {
+			csrfCookie = c
+		}
+	}
+	require.NotNil(t, csrfCookie)
+	csrfToken := extractMetaCSRF(t, getRec.Body.String())
+
+	// POST /mailbox/{id}/empty-trash empties trash, deletes blobs, hides button & renders empty Trash state
+	postReq := httptest.NewRequest(http.MethodPost, "/mailbox/"+stubDB.mailbox.ID.String()+"/empty-trash", nil)
+	postReq.Header.Set("HX-Request", "true")
+	postReq.Header.Set("X-CSRF-Token", csrfToken)
+	postReq.Header.Set("Referer", "https://example.com/")
+	postReq.AddCookie(cookie)
+	postReq.AddCookie(csrfCookie)
+
+	postRec := httptest.NewRecorder()
+	handler.ServeHTTP(postRec, postReq)
+
+	require.Equal(t, http.StatusOK, postRec.Code)
+	assert.Equal(t, 1, stubDB.emptyTrashCalled)
+	assert.ElementsMatch(t, []string{processedKey, originalKey, attKey}, store.deleted)
+	assert.Contains(t, postRec.Header().Get("HX-Trigger"), "Trash emptied")
+	assert.Contains(t, postRec.Body.String(), "Trash is empty")
+	assert.NotContains(t, postRec.Body.String(), "Empty Trash")
 }
 
 func extractMetaCSRF(t *testing.T, body string) string {

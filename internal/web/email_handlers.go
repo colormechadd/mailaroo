@@ -231,13 +231,55 @@ func (s *Server) handleBulkEmailAction(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, user, mailboxes, mailboxID, filter, templates.MailboxContent(mailboxID, filter, emails, "", hasMore, contacts, categoryCounts, category), filterTitle(filter))
 }
 
+func (s *Server) handleEmptyTrash(w http.ResponseWriter, r *http.Request) {
+	user := userFromContext(r)
+	mailboxIDStr := chi.URLParam(r, "mailboxID")
+	if _, err := uuid.Parse(mailboxIDStr); err != nil {
+		http.Error(w, "Invalid ID", http.StatusBadRequest)
+		return
+	}
+	mailboxID, mailboxes, err := s.getMailboxForUser(r, mailboxIDStr, user.ID)
+	if err != nil {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+
+	storageKeys, err := s.DB.EmptyTrash(r.Context(), mailboxID, user.ID)
+	if err != nil {
+		s.logger.Error("empty trash failed", "mailbox_id", mailboxID, "error", err)
+		http.Error(w, "Internal error", http.StatusInternalServerError)
+		return
+	}
+	s.deleteEmailStorageKeys(r.Context(), storageKeys)
+
+	w.Header().Set("HX-Trigger", `{"showToast":"Trash emptied"}`)
+
+	emails, err := s.DB.SearchEmails(r.Context(), mailboxID, user.ID, db.EmailFilter{View: "deleted"}, 50, nil, nil)
+	if err != nil {
+		s.logger.Error("failed to fetch trash after empty", "error", err)
+		http.Error(w, "Internal error", http.StatusInternalServerError)
+		return
+	}
+	var contacts map[string]*models.Contact
+	if cs, err := s.DB.ListContacts(r.Context(), mailboxID); err == nil {
+		contacts = buildContactsMap(cs)
+	}
+	categoryCounts, _ := s.DB.CountEmailsByCategory(r.Context(), mailboxID, user.ID, "deleted")
+	s.render(w, r, user, mailboxes, mailboxID, "deleted", templates.MailboxContent(mailboxID, "deleted", emails, "", len(emails) == 50, contacts, categoryCounts, ""), filterTitle("deleted"))
+}
+
 func (s *Server) permanentlyDeleteEmails(ctx context.Context, ids []uuid.UUID, mailboxID, userID uuid.UUID) error {
 	storageKeys, err := s.DB.BulkPermanentlyDeleteEmails(ctx, ids, mailboxID, userID)
 	if err != nil {
 		return err
 	}
+	s.deleteEmailStorageKeys(ctx, storageKeys)
+	return nil
+}
+
+func (s *Server) deleteEmailStorageKeys(ctx context.Context, storageKeys []string) {
 	if s.Storage == nil {
-		return nil
+		return
 	}
 	for _, key := range storageKeys {
 		s.deleteStorageKeyIfExists(ctx, key)
@@ -246,7 +288,6 @@ func (s *Server) permanentlyDeleteEmails(ctx context.Context, ids []uuid.UUID, m
 			s.deleteStorageKeyIfExists(ctx, origKey)
 		}
 	}
-	return nil
 }
 
 func (s *Server) deleteStorageKeyIfExists(ctx context.Context, key string) {

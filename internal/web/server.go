@@ -215,6 +215,7 @@ func (s *Server) Routes() http.Handler {
 		r.Post("/email/{emailID}/add-contact", s.handleAddContactFromEmail)
 
 		r.Post("/mailbox/{mailboxID}/bulk", s.handleBulkEmailAction)
+		r.Post("/mailbox/{mailboxID}/empty-trash", s.handleEmptyTrash)
 		r.Get("/mailbox/{mailboxID}/filters", s.handleFilterRulesList)
 		r.Post("/mailbox/{mailboxID}/filters", s.handleFilterRuleCreate)
 		r.Get("/mailbox/{mailboxID}/filters/new", s.handleFilterRuleNew)

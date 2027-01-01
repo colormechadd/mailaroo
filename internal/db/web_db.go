@@ -68,6 +68,7 @@ type EmailStore interface {
 	BulkMarkEmailRead(ctx context.Context, ids []uuid.UUID, userID uuid.UUID, read bool) error
 	BulkUpdateEmailStatus(ctx context.Context, ids []uuid.UUID, userID uuid.UUID, status models.EmailStatus) error
 	BulkPermanentlyDeleteEmails(ctx context.Context, ids []uuid.UUID, mailboxID, userID uuid.UUID) ([]string, error)
+	EmptyTrash(ctx context.Context, mailboxID, userID uuid.UUID) ([]string, error)
 }
 
 type SendingAddressStore interface {
@@ -631,6 +632,74 @@ func (db *DB) BulkPermanentlyDeleteEmails(ctx context.Context, ids []uuid.UUID, 
 			return err
 		}
 		_, err = tx.ExecContext(ctx, tx.Rebind(delQuery), delArgs...)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return storageKeys, nil
+}
+
+func (db *DB) EmptyTrash(ctx context.Context, mailboxID, userID uuid.UUID) ([]string, error) {
+	var storageKeys []string
+	err := db.WithTx(ctx, func(tx *sqlx.Tx) error {
+		var emailKeys []string
+		if err := tx.SelectContext(ctx, &emailKeys, tx.Rebind(`
+			SELECT e.storage_key
+			FROM email e
+			WHERE e.mailbox_id = ?
+			  AND e.status = 'DELETED'
+			  AND EXISTS (
+			      SELECT 1 FROM mailbox_user mu
+			      WHERE mu.mailbox_id = e.mailbox_id
+			        AND mu.user_id = ?
+			        AND mu.is_active = TRUE
+			  )
+		`), mailboxID, userID); err != nil {
+			return err
+		}
+		if len(emailKeys) == 0 {
+			return nil
+		}
+		for _, k := range emailKeys {
+			if k != "" {
+				storageKeys = append(storageKeys, k)
+			}
+		}
+
+		var attKeys []string
+		if err := tx.SelectContext(ctx, &attKeys, tx.Rebind(`
+			SELECT a.storage_key
+			FROM email_attachment a
+			JOIN email e ON a.email_id = e.id
+			WHERE e.mailbox_id = ?
+			  AND e.status = 'DELETED'
+			  AND EXISTS (
+			      SELECT 1 FROM mailbox_user mu
+			      WHERE mu.mailbox_id = e.mailbox_id
+			        AND mu.user_id = ?
+			        AND mu.is_active = TRUE
+			  )
+		`), mailboxID, userID); err != nil {
+			return err
+		}
+		for _, k := range attKeys {
+			if k != "" {
+				storageKeys = append(storageKeys, k)
+			}
+		}
+
+		_, err := tx.ExecContext(ctx, tx.Rebind(`
+			DELETE FROM email
+			WHERE mailbox_id = ?
+			  AND status = 'DELETED'
+			  AND EXISTS (
+			      SELECT 1 FROM mailbox_user mu
+			      WHERE mu.mailbox_id = email.mailbox_id
+			        AND mu.user_id = ?
+			        AND mu.is_active = TRUE
+			  )
+		`), mailboxID, userID)
 		return err
 	})
 	if err != nil {

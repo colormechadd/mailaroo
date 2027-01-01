@@ -759,6 +759,57 @@ func TestWebDB(t *testing.T) {
 			assert.Equal(t, models.StatusInbox, inboxStillHere.Status)
 		})
 
+		t.Run("EmptyTrash", func(t *testing.T) {
+			t1 := uuid.Must(uuid.NewV7())
+			t2 := uuid.Must(uuid.NewV7())
+			for _, id := range []uuid.UUID{t1, t2} {
+				require.NoError(t, db.CreateEmail(ctx, &models.Email{
+					ID:              id,
+					MailboxID:       mailboxID,
+					MessageID:       "<empty-trash-" + id.String() + "@example.com>",
+					Subject:         "Trash Item",
+					FromAddress:     "sender@example.com",
+					ToAddress:       "me@example.com",
+					StorageKey:      mailboxID.String() + "/" + id.String() + "/processed.eml",
+					Size:            50,
+					ReceiveDatetime: time.Now().UTC(),
+					Direction:       models.DirectionInbound,
+					Status:          models.StatusDeleted,
+				}))
+			}
+			attKey := mailboxID.String() + "/" + t1.String() + "/att1"
+			require.NoError(t, db.CreateAttachment(ctx, &models.EmailAttachment{
+				ID:          uuid.Must(uuid.NewV7()),
+				EmailID:     t1,
+				Filename:    "trash.pdf",
+				ContentType: "application/pdf",
+				Size:        12,
+				StorageKey:  attKey,
+			}))
+
+			// Unauthorized user cannot empty trash
+			keys, err := db.EmptyTrash(ctx, mailboxID, otherUserID)
+			require.NoError(t, err)
+			assert.Empty(t, keys)
+
+			// Authorized user empties trash
+			keys, err = db.EmptyTrash(ctx, mailboxID, userID)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []string{
+				mailboxID.String() + "/" + t1.String() + "/processed.eml",
+				mailboxID.String() + "/" + t2.String() + "/processed.eml",
+				attKey,
+			}, keys)
+
+			// Trash is now empty, inbox untouched
+			remaining, err := db.SearchEmails(ctx, mailboxID, userID, EmailFilter{View: "deleted"}, 50, nil, nil)
+			require.NoError(t, err)
+			assert.Empty(t, remaining)
+			inboxStillHere, err := db.GetEmailByID(ctx, inboxEmailID)
+			require.NoError(t, err)
+			assert.Equal(t, models.StatusInbox, inboxStillHere.Status)
+		})
+
 		t.Run("Drafts", func(t *testing.T) {
 			draft := models.Draft{
 				MailboxID: mailboxID,
