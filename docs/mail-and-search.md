@@ -69,7 +69,7 @@ Use the checkboxes on the left of the email list (or **Select All**) to perform 
 - Mark as read / unread
 - Star / unstar
 - Archive
-- Delete (move to Trash)
+- Delete (move to Trash, or permanently delete when viewing Trash)
 
 ## Reading Privacy & Security
 

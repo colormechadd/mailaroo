@@ -67,6 +67,7 @@ type EmailStore interface {
 	UpdateEmailCategory(ctx context.Context, emailID, userID uuid.UUID, category string) error
 	BulkMarkEmailRead(ctx context.Context, ids []uuid.UUID, userID uuid.UUID, read bool) error
 	BulkUpdateEmailStatus(ctx context.Context, ids []uuid.UUID, userID uuid.UUID, status models.EmailStatus) error
+	BulkPermanentlyDeleteEmails(ctx context.Context, ids []uuid.UUID, mailboxID, userID uuid.UUID) ([]string, error)
 }
 
 type SendingAddressStore interface {
@@ -563,6 +564,79 @@ func (db *DB) BulkUpdateEmailStatus(ctx context.Context, ids []uuid.UUID, userID
 	}
 	_, err = db.ExecContext(ctx, db.Rebind(query), args...)
 	return err
+}
+
+func (db *DB) BulkPermanentlyDeleteEmails(ctx context.Context, ids []uuid.UUID, mailboxID, userID uuid.UUID) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+
+	var storageKeys []string
+	err := db.WithTx(ctx, func(tx *sqlx.Tx) error {
+		type emailRow struct {
+			ID         uuid.UUID `db:"id"`
+			StorageKey string    `db:"storage_key"`
+		}
+		selectQuery, selectArgs, err := sqlx.In(`
+			SELECT e.id, e.storage_key
+			FROM email e
+			WHERE e.id IN (?)
+			  AND e.mailbox_id = ?
+			  AND e.status = 'DELETED'
+			  AND EXISTS (
+			      SELECT 1 FROM mailbox_user mu
+			      WHERE mu.mailbox_id = e.mailbox_id
+			        AND mu.user_id = ?
+			        AND mu.is_active = TRUE
+			  )
+		`, ids, mailboxID, userID)
+		if err != nil {
+			return err
+		}
+
+		var rows []emailRow
+		if err := tx.SelectContext(ctx, &rows, tx.Rebind(selectQuery), selectArgs...); err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+
+		matchedIDs := make([]uuid.UUID, 0, len(rows))
+		for _, r := range rows {
+			matchedIDs = append(matchedIDs, r.ID)
+			if r.StorageKey != "" {
+				storageKeys = append(storageKeys, r.StorageKey)
+			}
+		}
+
+		attQuery, attArgs, err := sqlx.In(`
+			SELECT storage_key FROM email_attachment WHERE email_id IN (?)
+		`, matchedIDs)
+		if err != nil {
+			return err
+		}
+		var attKeys []string
+		if err := tx.SelectContext(ctx, &attKeys, tx.Rebind(attQuery), attArgs...); err != nil {
+			return err
+		}
+		for _, k := range attKeys {
+			if k != "" {
+				storageKeys = append(storageKeys, k)
+			}
+		}
+
+		delQuery, delArgs, err := sqlx.In(`DELETE FROM email WHERE id IN (?)`, matchedIDs)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, tx.Rebind(delQuery), delArgs...)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return storageKeys, nil
 }
 
 func (db *DB) GetActiveSendingAddresses(ctx context.Context, userID uuid.UUID) ([]models.SendingAddress, error) {

@@ -673,6 +673,59 @@ func TestWebDB(t *testing.T) {
 			assert.Error(t, db.ValidateAddressPattern(ctx, `[invalid`))
 		})
 
+		t.Run("BulkPermanentlyDeleteEmails", func(t *testing.T) {
+			trashEmailID := uuid.Must(uuid.NewV7())
+			bodyPlain := "trash permanent body"
+			require.NoError(t, db.CreateEmail(ctx, &models.Email{
+				ID:              trashEmailID,
+				MailboxID:       mailboxID,
+				MessageID:       "<trash-perm@example.com>",
+				Subject:         "Trash Permanent",
+				FromAddress:     "sender@example.com",
+				ToAddress:       "me@example.com",
+				StorageKey:      mailboxID.String() + "/" + trashEmailID.String() + "/processed.eml",
+				Size:            100,
+				BodyPlain:       &bodyPlain,
+				ReceiveDatetime: time.Now().UTC(),
+				Direction:       models.DirectionInbound,
+				Status:          models.StatusDeleted,
+			}))
+			attKey := mailboxID.String() + "/" + trashEmailID.String() + "/att1"
+			require.NoError(t, db.CreateAttachment(ctx, &models.EmailAttachment{
+				ID:          uuid.Must(uuid.NewV7()),
+				EmailID:     trashEmailID,
+				Filename:    "doc.pdf",
+				ContentType: "application/pdf",
+				Size:        42,
+				StorageKey:  attKey,
+			}))
+
+			// Unauthorized user cannot permanently delete
+			keys, err := db.BulkPermanentlyDeleteEmails(ctx, []uuid.UUID{trashEmailID}, mailboxID, otherUserID)
+			require.NoError(t, err)
+			assert.Empty(t, keys)
+
+			// Non-deleted inbox email is ignored even if passed in the list; deleted email + attachment are removed
+			keys, err = db.BulkPermanentlyDeleteEmails(ctx, []uuid.UUID{trashEmailID, inboxEmailID}, mailboxID, userID)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []string{
+				mailboxID.String() + "/" + trashEmailID.String() + "/processed.eml",
+				attKey,
+			}, keys)
+
+			// Deleted email and its attachments are gone
+			_, err = db.GetEmailByID(ctx, trashEmailID)
+			assert.Error(t, err)
+			atts, err := db.GetAttachmentsByEmailID(ctx, trashEmailID)
+			require.NoError(t, err)
+			assert.Empty(t, atts)
+
+			// Inbox email was untouched
+			inboxStillHere, err := db.GetEmailByID(ctx, inboxEmailID)
+			require.NoError(t, err)
+			assert.Equal(t, models.StatusInbox, inboxStillHere.Status)
+		})
+
 		t.Run("Drafts", func(t *testing.T) {
 			draft := models.Draft{
 				MailboxID: mailboxID,

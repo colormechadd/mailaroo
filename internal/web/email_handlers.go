@@ -162,6 +162,11 @@ func (s *Server) handleBulkEmailAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	filter := r.URL.Query().Get("filter")
+	if filter == "" {
+		filter = "mail"
+	}
+
 	action := r.FormValue("action")
 	switch action {
 	case "mark-read":
@@ -183,20 +188,32 @@ func (s *Server) handleBulkEmailAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "delete":
-		if err := s.DB.BulkUpdateEmailStatus(r.Context(), ids, user.ID, models.StatusDeleted); err != nil {
-			s.logger.Error("bulk delete failed", "error", err)
+		if filter == "deleted" {
+			if err := s.permanentlyDeleteEmails(r.Context(), ids, mailboxID, user.ID); err != nil {
+				s.logger.Error("bulk permanent delete failed", "error", err)
+				http.Error(w, "Internal error", http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("HX-Trigger", `{"showToast":"Permanently deleted"}`)
+		} else {
+			if err := s.DB.BulkUpdateEmailStatus(r.Context(), ids, user.ID, models.StatusDeleted); err != nil {
+				s.logger.Error("bulk delete failed", "error", err)
+				http.Error(w, "Internal error", http.StatusInternalServerError)
+				return
+			}
+		}
+	case "permanent-delete":
+		if err := s.permanentlyDeleteEmails(r.Context(), ids, mailboxID, user.ID); err != nil {
+			s.logger.Error("bulk permanent delete failed", "error", err)
 			http.Error(w, "Internal error", http.StatusInternalServerError)
 			return
 		}
+		w.Header().Set("HX-Trigger", `{"showToast":"Permanently deleted"}`)
 	default:
 		http.Error(w, "Unknown action", http.StatusBadRequest)
 		return
 	}
 
-	filter := r.URL.Query().Get("filter")
-	if filter == "" {
-		filter = "mail"
-	}
 	category := r.URL.Query().Get("category")
 	emails, err := s.DB.SearchEmails(r.Context(), mailboxID, user.ID, db.EmailFilter{View: filter, Category: category}, 50, nil, nil)
 
@@ -212,6 +229,38 @@ func (s *Server) handleBulkEmailAction(w http.ResponseWriter, r *http.Request) {
 	}
 	categoryCounts, _ := s.DB.CountEmailsByCategory(r.Context(), mailboxID, user.ID, filter)
 	s.render(w, r, user, mailboxes, mailboxID, filter, templates.MailboxContent(mailboxID, filter, emails, "", hasMore, contacts, categoryCounts, category), filterTitle(filter))
+}
+
+func (s *Server) permanentlyDeleteEmails(ctx context.Context, ids []uuid.UUID, mailboxID, userID uuid.UUID) error {
+	storageKeys, err := s.DB.BulkPermanentlyDeleteEmails(ctx, ids, mailboxID, userID)
+	if err != nil {
+		return err
+	}
+	if s.Storage == nil {
+		return nil
+	}
+	for _, key := range storageKeys {
+		s.deleteStorageKeyIfExists(ctx, key)
+		if strings.Contains(key, "/processed.eml") {
+			origKey := strings.Replace(key, "/processed.eml", "/original.eml", 1)
+			s.deleteStorageKeyIfExists(ctx, origKey)
+		}
+	}
+	return nil
+}
+
+func (s *Server) deleteStorageKeyIfExists(ctx context.Context, key string) {
+	exists, err := s.Storage.Exists(ctx, key)
+	if err != nil {
+		s.logger.Error("failed to check storage key existence during permanent delete", "key", key, "error", err)
+		return
+	}
+	if !exists {
+		return
+	}
+	if err := s.Storage.Delete(ctx, key); err != nil {
+		s.logger.Error("failed to delete storage blob during permanent delete", "key", key, "error", err)
+	}
 }
 
 func (s *Server) handleEmailDelete(w http.ResponseWriter, r *http.Request) {
