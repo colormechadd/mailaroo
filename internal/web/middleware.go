@@ -136,6 +136,18 @@ func (s *Server) trustedProxyRealIP(trustedNets []*net.IPNet, strictPeers bool) 
 	}
 }
 
+func lastForwardedHeaderValue(vals []string) string {
+	for hIdx := len(vals) - 1; hIdx >= 0; hIdx-- {
+		parts := strings.Split(vals[hIdx], ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			if trimmed := strings.TrimSpace(parts[i]); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	return ""
+}
+
 // forwardedHostMiddleware applies X-Forwarded-Host only from trusted proxies
 // (reading the rightmost proxy-appended entry) and validates it against host
 // syntax and BaseURL host when configured.
@@ -153,21 +165,9 @@ func (s *Server) forwardedHostMiddleware(trustedNets []*net.IPNet, strictPeers b
 				next.ServeHTTP(w, r)
 				return
 			}
-			if vals := r.Header.Values("X-Forwarded-Host"); len(vals) > 0 {
-				var host string
-				for hIdx := len(vals) - 1; hIdx >= 0 && host == ""; hIdx-- {
-					parts := strings.Split(vals[hIdx], ",")
-					for i := len(parts) - 1; i >= 0; i-- {
-						if trimmed := strings.TrimSpace(parts[i]); trimmed != "" {
-							host = trimmed
-							break
-						}
-					}
-				}
-				if isValidHostHeader(host) {
-					if allowedHost == "" || strings.EqualFold(host, allowedHost) {
-						r.Host = host
-					}
+			if host := lastForwardedHeaderValue(r.Header.Values("X-Forwarded-Host")); isValidHostHeader(host) {
+				if allowedHost == "" || strings.EqualFold(host, allowedHost) {
+					r.Host = host
 				}
 			}
 			next.ServeHTTP(w, r)
@@ -204,6 +204,13 @@ const webContentSecurityPolicy = "default-src 'self'; " +
 const webPermissionsPolicy = "geolocation=(), microphone=(), camera=(), payment=(), usb=(), magnetometer=(), gyroscope=(), accelerometer=()"
 
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
+	var httpsBaseURL bool
+	if base := strings.TrimSpace(s.Config.Web.BaseURL); base != "" {
+		if u, err := url.Parse(base); err == nil && strings.EqualFold(u.Scheme, "https") {
+			httpsBaseURL = true
+		}
+	}
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -215,7 +222,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Origin-Agent-Cluster", "?1")
 		w.Header().Set("X-Permitted-Cross-Domain-Policies", "none")
 		w.Header().Set("X-DNS-Prefetch-Control", "off")
-		if s.secureCookies || r.TLS != nil {
+		if s.secureCookies || httpsBaseURL || r.TLS != nil || strings.EqualFold(lastForwardedHeaderValue(r.Header.Values("X-Forwarded-Proto")), "https") {
 			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
 		w.Header().Set("Content-Security-Policy", webContentSecurityPolicy)

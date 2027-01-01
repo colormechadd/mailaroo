@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"io"
 	"log/slog"
@@ -547,6 +548,69 @@ func TestWebContentSecurityPolicy(t *testing.T) {
 
 		require.Equal(t, http.StatusOK, rr.Code)
 		assert.Equal(t, "max-age=31536000; includeSubDomains", rr.Header().Get("Strict-Transport-Security"))
+	})
+
+	t.Run("HSTS is sent when BaseURL is https, X-Forwarded-Proto is https, or request uses TLS", func(t *testing.T) {
+		const expectedHSTS = "max-age=31536000; includeSubDomains"
+
+		// HTTPS BaseURL without TrustProxy or CertFile
+		var httpsBaseCfg config.Config
+		httpsBaseCfg.Web.CSRFAuthKey = base64.StdEncoding.EncodeToString(csrfKey)
+		httpsBaseCfg.Web.BaseURL = "https://mail.example.com"
+		httpsBaseSrv := NewServer(ServerConfig{Config: httpsBaseCfg, DB: stubDB})
+		defer httpsBaseSrv.Close()
+
+		req := httptest.NewRequest(http.MethodGet, "/login", nil)
+		rr := httptest.NewRecorder()
+		httpsBaseSrv.Routes().ServeHTTP(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code)
+		assert.Equal(t, expectedHSTS, rr.Header().Get("Strict-Transport-Security"))
+
+		// HTTP BaseURL does not enable HSTS
+		var httpBaseCfg config.Config
+		httpBaseCfg.Web.CSRFAuthKey = base64.StdEncoding.EncodeToString(csrfKey)
+		httpBaseCfg.Web.BaseURL = "http://localhost:8080"
+		httpBaseSrv := NewServer(ServerConfig{Config: httpBaseCfg, DB: stubDB})
+		defer httpBaseSrv.Close()
+
+		reqHTTPBase := httptest.NewRequest(http.MethodGet, "/login", nil)
+		rrHTTPBase := httptest.NewRecorder()
+		httpBaseSrv.Routes().ServeHTTP(rrHTTPBase, reqHTTPBase)
+		require.Equal(t, http.StatusOK, rrHTTPBase.Code)
+		assert.Empty(t, rrHTTPBase.Header().Get("Strict-Transport-Security"))
+
+		// X-Forwarded-Proto: https (single, uppercase, multi-hop rightmost)
+		for _, tc := range []struct {
+			name     string
+			headers  []string
+			wantHSTS string
+		}{
+			{name: "single https", headers: []string{"https"}, wantHSTS: expectedHSTS},
+			{name: "uppercase HTTPS", headers: []string{"HTTPS"}, wantHSTS: expectedHSTS},
+			{name: "comma-separated rightmost https", headers: []string{"http, https"}, wantHSTS: expectedHSTS},
+			{name: "multi-header rightmost https", headers: []string{"http", "https"}, wantHSTS: expectedHSTS},
+			{name: "comma-separated rightmost http", headers: []string{"https, http"}, wantHSTS: ""},
+			{name: "single http", headers: []string{"http"}, wantHSTS: ""},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "/login", nil)
+				for _, h := range tc.headers {
+					req.Header.Add("X-Forwarded-Proto", h)
+				}
+				rr := httptest.NewRecorder()
+				routes.ServeHTTP(rr, req)
+				require.Equal(t, http.StatusOK, rr.Code)
+				assert.Equal(t, tc.wantHSTS, rr.Header().Get("Strict-Transport-Security"))
+			})
+		}
+
+		// Direct TLS connection (r.TLS != nil)
+		reqTLS := httptest.NewRequest(http.MethodGet, "/login", nil)
+		reqTLS.TLS = &tls.ConnectionState{}
+		rrTLS := httptest.NewRecorder()
+		routes.ServeHTTP(rrTLS, reqTLS)
+		require.Equal(t, http.StatusOK, rrTLS.Code)
+		assert.Equal(t, expectedHSTS, rrTLS.Header().Get("Strict-Transport-Security"))
 	})
 
 	t.Run("attachment endpoint overrides middleware CSP with sandbox policy and private no-store cache", func(t *testing.T) {
